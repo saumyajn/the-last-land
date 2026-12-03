@@ -23,6 +23,7 @@
 functions/.env
 functions/.env.*
 functions/.secret.local
+functions/.secrets.local
 
 npm-debug.log*
 yarn-debug.log*
@@ -35,3 +36,6 @@ ui-debug.log
 .codex-*.log
 *service-account*.json
 google-application-credentials*.json
+
+# accidental file created by a mistyped git command
+/h origin main

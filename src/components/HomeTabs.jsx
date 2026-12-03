@@ -11,8 +11,8 @@ import { AuthContext } from '../utils/authContext';
 const tabs = [
   { label: "Overview", value: "/", icon: <AutoAwesomeOutlinedIcon fontSize="small" /> },
   { label: "Data Upload", value: "/stats", icon: <QueryStatsOutlinedIcon fontSize="small" /> },
-  { label: "Analytics", value: "/analytics", icon: <AnalyticsOutlinedIcon fontSize="small" /> },
   { label: "Formations", value: "/formation", icon: <GridViewOutlinedIcon fontSize="small" /> },
+  { label: "Analytics", value: "/analytics", icon: <AnalyticsOutlinedIcon fontSize="small" /> },
   { label: "Reports", value: "/report", icon: <AssessmentOutlinedIcon fontSize="small" /> },
 ];
 
@@ -45,13 +45,14 @@ export default function HomeTabs({ onPrefetchRoute }) {
           minHeight: 48,
           px: { xs: 0.5, md: 3 },
           '& .MuiTab-root': {
-            minHeight: 52,
-            minWidth: { xs: 108, sm: 128 },
+            minHeight: 44,
+            minWidth: 'auto',
+            px: { xs: 1.5, sm: 2 },
             textTransform: 'none',
             fontWeight: 700,
             color: 'text.secondary',
             borderRadius: 2,
-            my: 0.75,
+            my: 0.5,
             mx: 0.25,
             transition: 'background-color 180ms ease, color 180ms ease',
             '&:hover': {

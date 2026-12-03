@@ -3,10 +3,13 @@ import { onAuthStateChanged, signInWithEmailAndPassword } from "firebase/auth";
 import { auth } from "./firebase";
 import { ADMIN_EMAILS } from "./config";
 import { shouldUseFirebaseEmulators } from "./firebaseEnv";
-import emulatorAdmin from "./emulatorAdmin.json";
 
 // Create the context
 export const AuthContext = createContext();
+
+// Emulator-only credentials are loaded lazily so they are split out of the main
+// production bundle and only fetched when emulator mode is enabled.
+const loadEmulatorAdmin = () => import("./emulatorAdmin.json").then((module) => module.default || module);
 
 // Context provider component
 export const AuthProvider = ({ children }) => {
@@ -35,7 +38,8 @@ export const AuthProvider = ({ children }) => {
     );
 
     if (shouldUseFirebaseEmulators) {
-      signInWithEmailAndPassword(auth, emulatorAdmin.email, emulatorAdmin.password)
+      loadEmulatorAdmin()
+        .then((emulatorAdmin) => signInWithEmailAndPassword(auth, emulatorAdmin.email, emulatorAdmin.password))
         .then(({ user: firebaseUser }) => updateAuth(firebaseUser))
         .catch((error) => console.error("Emulator admin sign-in failed. Seed the emulators first:", error))
         .finally(() => {

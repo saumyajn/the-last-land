@@ -2,9 +2,11 @@ import React, { useEffect, useState } from "react";
 import { collection, getDocs, doc, setDoc } from "firebase/firestore";
 import { db } from "../../utils/firebase";
 import {
+  Alert,
   Box,
   Chip,
-  Grid,
+  Skeleton,
+  Stack,
   Typography,
   Table,
   TableBody,
@@ -23,6 +25,27 @@ import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import { computeKPT, computeLPT, sumReportEntries } from "../../utils/kptCalculations";
 
 const formatMetric = (value) => Number(value || 0).toFixed(2);
+
+const COLUMN_LABELS = {
+  cavalryKills: "Kills",
+  cavalryTroops: "Troops",
+  cavalryKPT: "KPT",
+  cavalryLPT: "LPT",
+  cavalryDamage: "Damage",
+  archerKills: "Kills",
+  archerTroops: "Troops",
+  archerKPT: "KPT",
+  archerLPT: "LPT",
+  archerDamage: "Damage",
+};
+const getColumnLabel = (key) => COLUMN_LABELS[key] || key;
+const formatCell = (value) => {
+  // KPT/LPT arrive as pre-formatted strings; keep them exactly as calculated.
+  if (typeof value === "string") return value;
+  const number = Number(value);
+  if (!Number.isFinite(number)) return value;
+  return Number.isInteger(number) ? number.toLocaleString() : number.toFixed(2);
+};
 
 const getAverageMetricValue = (data, key) => {
   const rows = data.filter(row => parseFloat(row[key]) > 0);
@@ -101,7 +124,7 @@ function PerformanceChart({ title, data, kptKey, lptKey }) {
   ];
 
   return (
-    <Accordion disableGutters sx={{ mt: 2, borderRadius: 2, border: "1px solid rgba(15,23,42,0.08)", overflow: "hidden", boxShadow: "none", "&:before": { display: "none" } }}>
+    <Accordion disableGutters slotProps={{ transition: { unmountOnExit: true } }} sx={{ mt: 2, borderRadius: 2, border: "1px solid rgba(15,23,42,0.08)", overflow: "hidden", boxShadow: "none", "&:before": { display: "none" } }}>
       <AccordionSummary expandIcon={<ExpandMoreIcon />} sx={{ backgroundColor: "#f8fafc" }}>
         <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 1, flexWrap: "wrap", width: "100%" }}>
           <Typography variant="subtitle1" sx={{ fontWeight: 900 }}>
@@ -180,7 +203,9 @@ function PerformanceChart({ title, data, kptKey, lptKey }) {
 export default function AnalyticsSummary({ isAdmin }) {
   const [summaryData, setSummaryData] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [sortConfig, setSortConfig] = useState({ key: null, direction: "desc" });
+  const [loadError, setLoadError] = useState("");
+  // Each table sorts independently (keyed by table prefix: "cavalry" / "archer").
+  const [sortConfigs, setSortConfigs] = useState({});
 
   useEffect(() => {
     const fetchAllPlayerStats = async () => {
@@ -286,6 +311,7 @@ export default function AnalyticsSummary({ isAdmin }) {
         ]);
       } catch (err) {
         console.error("Error fetching data:", err);
+        setLoadError("Player KPT/LPT summaries could not be loaded. Reload the page to try again.");
       } finally {
         setLoading(false);
       }
@@ -294,18 +320,19 @@ export default function AnalyticsSummary({ isAdmin }) {
     fetchAllPlayerStats();
   }, [isAdmin]);
 
-  const handleSort = (key) => {
-    setSortConfig((prev) => {
-      if (prev.key === key) {
-        return { key, direction: prev.direction === "asc" ? "desc" : "asc" };
-      } else {
-        return { key, direction: "desc" };
-      }
+  const handleSort = (prefix, key) => {
+    setSortConfigs((prevConfigs) => {
+      const prev = prevConfigs[prefix] || { key: null, direction: "desc" };
+      const next = prev.key === key
+        ? { key, direction: prev.direction === "asc" ? "desc" : "asc" }
+        : { key, direction: "desc" };
+      return { ...prevConfigs, [prefix]: next };
     });
   };
 
   const applySorting = (data, keyPrefix) => {
-    if (!sortConfig.key) return data;
+    const sortConfig = sortConfigs[keyPrefix];
+    if (!sortConfig?.key) return data;
     return [...data].sort((a, b) => {
       const aVal = parseFloat(a[sortConfig.key]);
       const bVal = parseFloat(b[sortConfig.key]);
@@ -313,7 +340,24 @@ export default function AnalyticsSummary({ isAdmin }) {
     });
   };
 
-  if (loading) return <Typography>Loading data...</Typography>;
+  if (loading) {
+    return (
+      <Stack spacing={1.5}>
+        <Skeleton variant="rectangular" height={56} sx={{ borderRadius: 2 }} />
+        <Skeleton variant="rectangular" height={240} sx={{ borderRadius: 2 }} />
+      </Stack>
+    );
+  }
+
+  if (loadError) return <Alert severity="error">{loadError}</Alert>;
+
+  if (!summaryData.length) {
+    return (
+      <Alert severity="info">
+        No player reports yet. Save battle reports on the Reports page to see per-player KPT/LPT rankings.
+      </Alert>
+    );
+  }
 
   const renderRankedTable = (title, data, keys, prefix, metricKeys) => {
 
@@ -322,6 +366,7 @@ export default function AnalyticsSummary({ isAdmin }) {
     };
 
     const sorted = applySorting(data, prefix);
+    const sortConfig = sortConfigs[prefix] || { key: null, direction: "desc" };
     return (
       <Paper elevation={0} sx={{ borderRadius: 2, width: "100%", p: { xs: 1.5, md: 2 }, border: "1px solid rgba(15,23,42,0.08)", boxShadow: "0 14px 34px rgba(15,23,42,0.05)" }}>
         <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap", mb: 1.5 }}>
@@ -329,27 +374,27 @@ export default function AnalyticsSummary({ isAdmin }) {
           {metricKeys.map(metricKey => (
               <Chip
                 key={metricKey}
-                label={`Average ${metricKey.toUpperCase()}: ${averageMetric(data, metricKey)}`}
+                label={`Average ${getColumnLabel(metricKey)}: ${averageMetric(data, metricKey)}`}
                 color="secondary"
                 variant="outlined"
-                sx={{ fontWeight: "bold", backgroundColor: '#f0f0f0', color: 'secondary.main' }}
+                sx={{ fontWeight: "bold", backgroundColor: 'secondary.light', color: 'secondary.dark' }}
               />
             ))}
         </Box>
-          <TableContainer component={Paper} sx={{ borderRadius: 2 }}>
-            <Table size="small">
+          <TableContainer sx={{ borderRadius: 1, border: "1px solid rgba(15,23,42,0.08)" }}>
+            <Table size="small" sx={{ minWidth: 640, "& td": { fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap", py: 0.75 }, "& th": { whiteSpace: "nowrap" } }}>
               <TableHead>
                 <TableRow>
-                  <TableCell><b>Rank</b></TableCell>
-                  <TableCell><b>Player</b></TableCell>
+                  <TableCell title="Row number in the current sort">#</TableCell>
+                  <TableCell>Player</TableCell>
                   {keys.map(key => (
-                    <TableCell key={key} >
+                    <TableCell key={key} align="right" sortDirection={sortConfig.key === key ? sortConfig.direction : false}>
                       <TableSortLabel
                         active={sortConfig.key === key}
-                        direction={sortConfig.key === key ? sortConfig.direction : "asc"}
-                        onClick={() => handleSort(key)}
+                        direction={sortConfig.key === key ? sortConfig.direction : "desc"}
+                        onClick={() => handleSort(prefix, key)}
                       >
-                        <b>{key}</b>
+                        {getColumnLabel(key)}
                       </TableSortLabel>
                     </TableCell>
                   ))}
@@ -358,13 +403,31 @@ export default function AnalyticsSummary({ isAdmin }) {
               <TableBody>
                 {sorted.map((row, index) => (
                   <TableRow key={row.name} hover>
-                    <TableCell>{index + 1}</TableCell>
-                  <TableCell sx={{ fontWeight: 500 }}>{row.name}</TableCell>
+                    <TableCell sx={{ color: "text.secondary" }}>{index + 1}</TableCell>
+                    <TableCell sx={{ fontWeight: 600 }}>{row.name}</TableCell>
                     {keys.map(key => (
-                       <TableCell key={key}>
-                         {row[key]} <small className="small-muted">(#{row[`${key}Rank`]})</small>
-
-                       </TableCell>
+                      <TableCell key={key} align="right">
+                        <Box component="span" sx={{ display: "inline-flex", alignItems: "center", gap: 0.75 }}>
+                          {formatCell(row[key])}
+                          <Box
+                            component="span"
+                            title={`Rank ${row[`${key}Rank`]} for ${getColumnLabel(key)}`}
+                            sx={{
+                              minWidth: 30,
+                              px: 0.5,
+                              borderRadius: 1,
+                              fontSize: "0.68rem",
+                              fontWeight: 700,
+                              lineHeight: "18px",
+                              textAlign: "center",
+                              color: row[`${key}Rank`] <= 3 ? "secondary.dark" : "text.secondary",
+                              backgroundColor: row[`${key}Rank`] <= 3 ? "secondary.light" : "#f1f5f9",
+                            }}
+                          >
+                            #{row[`${key}Rank`]}
+                          </Box>
+                        </Box>
+                      </TableCell>
                     ))}
                   </TableRow>
                 ))}
@@ -382,13 +445,9 @@ export default function AnalyticsSummary({ isAdmin }) {
   };
 
   return (
-    <Grid spacing={2} container>
-       <Grid item size={{xs:12}} sx={{ mb: 2 }}>
-        {renderRankedTable("Cavalry Summary", summaryData, ["cavalryKills", "cavalryTroops", "cavalryKPT", "cavalryLPT", "cavalryDamage"], "cavalry", ["cavalryKPT", "cavalryLPT"])}
-      </Grid>
-       <Grid item size={{xs:12}} sx={{ mb: 2 }}>
-        {renderRankedTable("Archer Summary", summaryData, ["archerKills", "archerTroops", "archerKPT", "archerLPT", "archerDamage"], "archer", ["archerKPT", "archerLPT"])}
-      </Grid>
-    </Grid>
+    <Stack spacing={2}>
+      {renderRankedTable("Cavalry Summary", summaryData, ["cavalryKills", "cavalryTroops", "cavalryKPT", "cavalryLPT", "cavalryDamage"], "cavalry", ["cavalryKPT", "cavalryLPT"])}
+      {renderRankedTable("Archer Summary", summaryData, ["archerKills", "archerTroops", "archerKPT", "archerLPT", "archerDamage"], "archer", ["archerKPT", "archerLPT"])}
+    </Stack>
   );
 }

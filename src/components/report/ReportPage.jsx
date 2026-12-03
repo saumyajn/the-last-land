@@ -1,4 +1,4 @@
-import React, { useContext, useEffect, useRef, useState } from "react";
+import React, { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { db } from "../../utils/firebase";
 import { extractGameData, fileToBase64 } from "../../utils/googleVisions";
 import { doc, setDoc, deleteDoc, getDocs, collection } from "firebase/firestore";
@@ -18,11 +18,24 @@ import {
   Chip,
   Accordion,
   AccordionSummary,
-  AccordionDetails
+  AccordionDetails,
+  Autocomplete,
+  IconButton,
+  Skeleton,
+  Dialog,
+  DialogTitle,
+  DialogContent,
+  DialogContentText,
+  DialogActions,
+  Tooltip,
 } from "@mui/material";
 import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
+import AddPhotoAlternateOutlinedIcon from "@mui/icons-material/AddPhotoAlternateOutlined";
+import CloseIcon from "@mui/icons-material/Close";
+import AutoAwesomeIcon from "@mui/icons-material/AutoAwesome";
 import { usePermissionSnackbar } from "../Permissions";
 import ReportResultTable from "./ReportResults";
+import PageHeader from "../PageHeader";
 import { AuthContext } from "../../utils/authContext";
 import { updateTroopTypeKpt } from "../../utils/dbActions";
 import { REPORT_LABELS, TROOP_ORDER } from "../../utils/appConstants";
@@ -36,6 +49,7 @@ import {
   GEMINI_REPORT_VIDEO_PROMPT,
   parseManualGeminiReportImport,
 } from "../../utils/manualGeminiReportImport";
+import { cleanPlayerName, getPlayerNameError } from "../../utils/playerNames";
 
 const templateKeys = TROOP_ORDER;
 const labels = REPORT_LABELS;
@@ -44,32 +58,53 @@ const CUSTOM_PLAYER_VALUE = "__custom__";
 const getFinalManualPlayerName = (row) =>
   (row.selectedPlayerName === CUSTOM_PLAYER_VALUE ? row.customPlayerName : row.selectedPlayerName).trim();
 
+const INITIAL_STATUS = { severity: "info", text: "Choose a player, then add a battle report screenshot (or paste one with Ctrl+V)." };
+
 export default function ReportPage() {
   const { isAdmin } = useContext(AuthContext);
-  const [status, setStatus] = useState("Waiting for upload...");
+  const [status, setStatus] = useState(INITIAL_STATUS);
   const [structuredResults, setStructuredResults] = useState([]);
   const [mainImageFile, setMainImageFile] = useState(null);
+  const [mainImageUrl, setMainImageUrl] = useState("");
   const [playerName, setPlayerName] = useState("");
-  const [customPlayerName, setCustomPlayerName] = useState("");
   const [playerOptions, setPlayerOptions] = useState([]);
   const [manualGeminiText, setManualGeminiText] = useState("");
   const [manualImportRows, setManualImportRows] = useState([]);
   const [manualImportError, setManualImportError] = useState("");
-  const [loading, setLoading] = useState(true);
+  const [initialLoading, setInitialLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [deletePrompt, setDeletePrompt] = useState(null);
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const [showPrompt, setShowPrompt] = useState(false);
   const mainImageUrlRef = useRef(null);
+  const fileInputRef = useRef(null);
+  const resultsRef = useRef(structuredResults);
+  const dirtyPlayers = useRef(new Set());
   const { showNoPermission } = usePermissionSnackbar();
 
-  const setMainImageFromFile = (file, nextStatus) => {
+  useEffect(() => { resultsRef.current = structuredResults; }, [structuredResults]);
+
+  const setMainImageFromFile = useCallback((file, nextStatus) => {
     if (mainImageUrlRef.current) {
       URL.revokeObjectURL(mainImageUrlRef.current);
     }
     const objectUrl = URL.createObjectURL(file);
     mainImageUrlRef.current = objectUrl;
+    setMainImageUrl(objectUrl);
     setMainImageFile(file);
 
     if (nextStatus) {
-      setStatus(nextStatus);
+      setStatus({ severity: "info", text: nextStatus });
     }
+  }, []);
+
+  const clearMainImage = () => {
+    if (mainImageUrlRef.current) URL.revokeObjectURL(mainImageUrlRef.current);
+    mainImageUrlRef.current = null;
+    setMainImageUrl("");
+    setMainImageFile(null);
+    if (fileInputRef.current) fileInputRef.current.value = "";
   };
 
   useEffect(() => {
@@ -80,10 +115,10 @@ export default function ReportPage() {
     };
   }, []);
 
-
-
-  useEffect(() => {
-    const fetchAllReports = async () => {
+  const loadReports = useCallback(async () => {
+    setInitialLoading(true);
+    setLoadError("");
+    try {
       const snapshot = await getDocs(collection(db, "reports"));
       const allResults = [];
       snapshot.forEach(docSnap => {
@@ -103,16 +138,28 @@ export default function ReportPage() {
         const updated = prev.filter(p => !allResults.some(d => d.name === p.name));
         return [...allResults, ...updated];
       });
-      setLoading(false);
-    };
-    fetchAllReports();
+    } catch (error) {
+      console.error("Failed to load reports:", error);
+      setLoadError("Saved reports could not be loaded. Check your connection and try again.");
+    } finally {
+      setInitialLoading(false);
+    }
   }, []);
 
   useEffect(() => {
+    loadReports();
+  }, [loadReports]);
+
+  useEffect(() => {
     const fetchPlayerOptions = async () => {
-      const snapshot = await getDocs(collection(db, "stats"));
-      const names = snapshot.docs.map(doc => doc.id);
-      setPlayerOptions(names);
+      try {
+        const snapshot = await getDocs(collection(db, "stats"));
+        const names = snapshot.docs.map(doc => doc.id).sort((a, b) => a.localeCompare(b));
+        setPlayerOptions(names);
+      } catch (error) {
+        console.error("Failed to load player names:", error);
+        setStatus({ severity: "warning", text: "Player names could not be loaded. You can still type a name." });
+      }
     };
     fetchPlayerOptions();
   }, []);
@@ -126,8 +173,8 @@ export default function ReportPage() {
         if (item.type.startsWith("image/")) {
           const file = item.getAsFile();
           if (file) {
-            setMainImageFromFile(file);
-            setStatus("Image pasted from clipboard.");
+            setMainImageFromFile(file, "Screenshot pasted from clipboard.");
+            return;
           }
         }
       }
@@ -135,31 +182,39 @@ export default function ReportPage() {
 
     window.addEventListener("paste", handlePaste);
     return () => window.removeEventListener("paste", handlePaste);
-  }, []);
+  }, [setMainImageFromFile]);
 
   const handleImageUpload = (e) => {
     const file = e.target.files[0];
     if (!file) return;
-    setMainImageFromFile(file, "Image selected.");
+    setMainImageFromFile(file, "Screenshot selected.");
   };
 
+  const finalPlayerName = cleanPlayerName(playerName);
+  const playerNameError = finalPlayerName ? getPlayerNameError(finalPlayerName) : "";
+  const hasExistingReport = structuredResults.some((player) => player.name === finalPlayerName);
+
   const processImage = async () => {
-    const finalPlayerName = playerName === CUSTOM_PLAYER_VALUE ? customPlayerName : playerName;
     if (!mainImageFile || !finalPlayerName) {
-      setStatus("Please select an image and enter a player name.");
+      setStatus({ severity: "warning", text: "Please choose a screenshot and enter a player name." });
+      return;
+    }
+    if (playerNameError) {
+      setStatus({ severity: "error", text: playerNameError });
+      return;
+    }
+    // Check permission before spending an extraction call.
+    if (!isAdmin) {
+      showNoPermission();
       return;
     }
 
     try {
-      setLoading(true);
-      setStatus("Processing image extraction...");
+      setBusy(true);
+      setStatus({ severity: "info", text: "Processing image extraction..." });
 
       const base64 = await fileToBase64(mainImageFile);
-      const extractedData = await extractGameData(base64, "REPORT")
-      if (!isAdmin) {
-        showNoPermission();
-        return;
-      }
+      const extractedData = await extractGameData(base64, "REPORT");
 
       const freshData = {};
       templateKeys.forEach(key => {
@@ -178,12 +233,13 @@ export default function ReportPage() {
         return [{ name: finalPlayerName, data: freshData }, ...updated];
       });
 
-      setStatus("Report extracted and global analytics updated.");
+      clearMainImage();
+      setStatus({ severity: "success", text: `Report for ${finalPlayerName} extracted and global analytics updated.` });
     } catch (err) {
       console.error("Extraction failed", err);
-      setStatus(`Extraction failed: ${err.message || "Unknown error"}`);
+      setStatus({ severity: "error", text: `Extraction failed: ${err.message || "Unknown error"}` });
     } finally {
-      setLoading(false);
+      setBusy(false);
     }
   };
 
@@ -191,7 +247,7 @@ export default function ReportPage() {
     try {
       await navigator.clipboard.writeText(GEMINI_REPORT_VIDEO_PROMPT);
       setManualImportError("");
-      setStatus("Gemini video prompt copied.");
+      setStatus({ severity: "success", text: "Gemini video prompt copied." });
     } catch (error) {
       setManualImportError("Could not copy the prompt. Select the prompt text and copy it manually.");
     }
@@ -211,7 +267,7 @@ export default function ReportPage() {
 
       setManualImportRows(rows);
       setManualImportError("");
-      setStatus(`Parsed ${rows.length} video report${rows.length === 1 ? "" : "s"} from Gemini.`);
+      setStatus({ severity: "success", text: `Parsed ${rows.length} video report${rows.length === 1 ? "" : "s"} from Gemini.` });
     } catch (error) {
       setManualImportRows([]);
       setManualImportError(error.message || "Could not parse Gemini response.");
@@ -254,6 +310,12 @@ export default function ReportPage() {
       return;
     }
 
+    const invalidName = rowsToSave.find((row) => getPlayerNameError(row.finalPlayerName));
+    if (invalidName) {
+      setManualImportError(`"${invalidName.finalPlayerName}": ${getPlayerNameError(invalidName.finalPlayerName)}`);
+      return;
+    }
+
     const duplicateNames = rowsToSave
       .map((row) => row.finalPlayerName.toLowerCase())
       .filter((name, index, names) => names.indexOf(name) !== index);
@@ -263,8 +325,8 @@ export default function ReportPage() {
     }
 
     try {
-      setLoading(true);
-      setStatus("Saving Gemini video reports...");
+      setBusy(true);
+      setStatus({ severity: "info", text: "Saving Gemini video reports..." });
 
       await Promise.all(
         rowsToSave.map((row) => setDoc(doc(db, "reports", row.finalPlayerName), row.data)),
@@ -284,23 +346,24 @@ export default function ReportPage() {
       setManualImportRows([]);
       setManualGeminiText("");
       setManualImportError("");
-      setStatus(`Saved ${rowsToSave.length} Gemini video report${rowsToSave.length === 1 ? "" : "s"}.`);
+      setStatus({ severity: "success", text: `Saved ${rowsToSave.length} Gemini video report${rowsToSave.length === 1 ? "" : "s"}.` });
     } catch (error) {
       console.error("Manual Gemini import failed", error);
       setManualImportError(error.message || "Could not save Gemini video reports.");
     } finally {
-      setLoading(false);
+      setBusy(false);
     }
   };
 
-  const handleEdit = async (targetPlayerName, tmplKey, key, value) => {
+  // Updates the cell and its KPT/LPT immediately; the write happens on blur (handleCommit).
+  const handleEdit = (targetPlayerName, tmplKey, key, value) => {
     if (!isAdmin) {
       showNoPermission();
       return;
     }
     let updatedPlayer = null;
 
-    const updatedResults = structuredResults.map((player) => {
+    const updatedResults = resultsRef.current.map((player) => {
       if (player.name === targetPlayerName) {
         const newData = {
           ...player.data,
@@ -324,7 +387,16 @@ export default function ReportPage() {
     updatedPlayer.cavalryKPT = calculateGroupKPT(updatedPlayer.data, ["T10_cavalry", "T9_cavalry", "T8_cavalry", "T7_cavalry"]);
     updatedPlayer.cavalryLPT = calculateGroupLPT(updatedPlayer.data, ["T10_cavalry", "T9_cavalry", "T8_cavalry", "T7_cavalry"]);
 
+    resultsRef.current = updatedResults;
+    dirtyPlayers.current.add(targetPlayerName);
     setStructuredResults(updatedResults);
+  };
+
+  const handleCommit = async (targetPlayerName) => {
+    if (!isAdmin || !dirtyPlayers.current.has(targetPlayerName)) return;
+    const updatedPlayer = resultsRef.current.find((player) => player.name === targetPlayerName);
+    if (!updatedPlayer) return;
+    dirtyPlayers.current.delete(targetPlayerName);
 
     try {
       await setDoc(doc(db, "reports", targetPlayerName), {
@@ -339,137 +411,192 @@ export default function ReportPage() {
 
     } catch (err) {
       console.error("Error updating Firestore:", err);
+      dirtyPlayers.current.add(targetPlayerName);
+      setStatus({ severity: "error", text: `Could not save the edit for ${targetPlayerName}. Edit a value again to retry.` });
     }
   };
 
-  const handleDelete = async (name) => {
+  // Save any report still being edited if the page unmounts before the cell blurs.
+  const handleCommitRef = useRef(handleCommit);
+  useEffect(() => { handleCommitRef.current = handleCommit; });
+  useEffect(() => {
+    const pending = dirtyPlayers.current;
+    return () => {
+      Array.from(pending).forEach((name) => handleCommitRef.current(name));
+    };
+  }, []);
+
+  const requestDelete = (name) => {
     if (!isAdmin) {
       showNoPermission();
       return;
     }
-
-    await deleteDoc(doc(db, "reports", name));
-
-    await updateTroopTypeKpt(isAdmin);
-
-    setStructuredResults((prev) => prev.filter((p) => p.name !== name));
+    setDeletePrompt(name);
   };
 
+  const confirmDelete = async () => {
+    const name = deletePrompt;
+    if (!name) return;
+    setDeleteBusy(true);
+    try {
+      await deleteDoc(doc(db, "reports", name));
+      dirtyPlayers.current.delete(name);
+      setStructuredResults((prev) => prev.filter((p) => p.name !== name));
+      await updateTroopTypeKpt(isAdmin);
+      setStatus({ severity: "success", text: `Deleted the report for ${name}.` });
+    } catch (error) {
+      console.error("Delete failed", error);
+      setStatus({ severity: "error", text: `Could not delete the report for ${name}. Please try again.` });
+    } finally {
+      setDeleteBusy(false);
+      setDeletePrompt(null);
+    }
+  };
+
+  const existingReportNames = new Set(structuredResults.map((player) => player.name));
+  const scanDisabled = busy || initialLoading || !mainImageFile || !finalPlayerName || Boolean(playerNameError);
+
   return (
-    <Box sx={{ p: 2 }}>
-      <Typography variant="h5" gutterBottom color="primary">Report Extraction</Typography>
-      <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, my: 2 }}>
-        <FormControl sx={{ minWidth: 200 }}>
-          <InputLabel>Player Name</InputLabel>
-          <Select
-            value={playerName}
-            onChange={(e) => setPlayerName(e.target.value)}
-            label="Player Name"
-            native
-          >
-            <option value=""> </option>
-            {playerOptions.map((name) => (
-              <option key={name} value={name}>{name}</option>
-            ))}
-            <option value={CUSTOM_PLAYER_VALUE}>Other...</option>
-          </Select>
-        </FormControl>
-        {playerName === CUSTOM_PLAYER_VALUE && (
-          <TextField
-            label="Enter Custom Name"
-            value={customPlayerName}
-            onChange={(e) => setCustomPlayerName(e.target.value)}
+    <Box>
+      <Paper
+        elevation={0}
+        sx={{
+          p: { xs: 2, md: 3 },
+          mb: 3,
+          borderRadius: 2,
+          border: "1px solid rgba(15,23,42,0.08)",
+          boxShadow: "0 18px 45px rgba(15,23,42,0.06)",
+        }}
+      >
+        <PageHeader
+          title="Reports"
+          subtitle="Extract battle report screenshots into troop rows, review KPT/LPT, and keep values editable."
+        />
+
+        <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", md: "minmax(220px, 320px) 1fr" }, gap: 2, alignItems: "start" }}>
+          <Autocomplete
+            freeSolo
+            options={playerOptions}
+            inputValue={playerName}
+            onInputChange={(_, value) => setPlayerName(value)}
+            renderInput={(params) => (
+              <TextField
+                {...params}
+                label="Player Name"
+                error={Boolean(playerNameError)}
+                helperText={
+                  playerNameError
+                  || (hasExistingReport ? "This player already has a report; scanning replaces it." : "Pick a player or type a new name.")
+                }
+              />
+            )}
           />
-        )}
-        <input type="file" accept="image/*" onChange={handleImageUpload} />
-        <Button
-          variant="contained"
-          onClick={processImage}
-          disabled={loading}
-        >
-          {loading ? <CircularProgress size={20} /> : "Upload & Scan"}
-        </Button>
-      </Box>
-      <Typography variant="body2" color="text.secondary">{status}</Typography>
+
+          <Box>
+            <input type="file" accept="image/*" onChange={handleImageUpload} ref={fileInputRef} className="hidden-data" aria-hidden="true" tabIndex={-1} />
+            <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap" }}>
+              <Button
+                variant="outlined"
+                startIcon={<AddPhotoAlternateOutlinedIcon />}
+                onClick={() => fileInputRef.current?.click()}
+                disabled={busy}
+              >
+                {mainImageFile ? "Change screenshot" : "Choose screenshot"}
+              </Button>
+              <Button
+                variant="contained"
+                onClick={processImage}
+                disabled={scanDisabled}
+                startIcon={busy ? <CircularProgress size={18} color="inherit" /> : <AutoAwesomeIcon />}
+              >
+                {busy ? "Working..." : "Upload & Scan"}
+              </Button>
+            </Box>
+            {mainImageUrl && (
+              <Box sx={{ position: "relative", display: "inline-block", mt: 1.5 }}>
+                <Box
+                  component="img"
+                  src={mainImageUrl}
+                  alt="Selected battle report"
+                  sx={{ maxWidth: "100%", width: 220, maxHeight: 160, objectFit: "contain", borderRadius: 1, border: "1px solid rgba(15,23,42,0.12)", backgroundColor: "#fff", display: "block" }}
+                />
+                <Tooltip title="Remove screenshot">
+                  <IconButton
+                    size="small"
+                    onClick={clearMainImage}
+                    aria-label="Remove screenshot"
+                    disabled={busy}
+                    sx={{ position: "absolute", top: -10, right: -10, minWidth: 28, minHeight: 28, width: 28, height: 28, backgroundColor: "#fff", border: "1px solid rgba(15,23,42,0.12)", "&:hover": { backgroundColor: "#f1f5f9" } }}
+                  >
+                    <CloseIcon fontSize="small" />
+                  </IconButton>
+                </Tooltip>
+              </Box>
+            )}
+          </Box>
+        </Box>
+
+        <Alert severity={status.severity} sx={{ mt: 2 }}>
+          {status.text}
+        </Alert>
+      </Paper>
 
       {isAdmin && (
-        <Paper
+        <Accordion
+          disableGutters
           elevation={0}
+          slotProps={{ transition: { unmountOnExit: true } }}
           sx={{
-            mt: 3,
-            p: { xs: 1.5, md: 2 },
+            mb: 3,
             borderRadius: 2,
+            overflow: "hidden",
             border: "1px solid rgba(15,23,42,0.08)",
             boxShadow: "0 18px 45px rgba(15,23,42,0.06)",
+            "&:before": { display: "none" },
           }}
         >
-          <Stack spacing={2}>
-          <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: { xs: "flex-start", sm: "center" }, gap: 1.5, flexDirection: { xs: "column", sm: "row" } }}>
+          <AccordionSummary expandIcon={<ExpandMoreIcon />} sx={{ px: { xs: 2, md: 3 }, "& .MuiAccordionSummary-content": { my: 1.5 } }}>
             <Box>
               <Typography variant="h6" sx={{ fontWeight: 900 }}>
-                Gemini Video Import
+                Import from a Gemini video
               </Typography>
               <Typography variant="body2" color="text.secondary">
-                Use Gemini for the video, then paste the JSON here to match and save reports.
+                Extract many reports at once: run the prompt in Gemini, then paste its JSON here to match and save.
               </Typography>
             </Box>
-            <Stack direction="row" spacing={1}>
-              <Button
-                component="a"
-                href="https://gemini.google.com/app"
-                target="_blank"
-                rel="noreferrer"
-                variant="outlined"
-              >
-                Open Gemini
-              </Button>
-            </Stack>
+          </AccordionSummary>
+          <AccordionDetails sx={{ px: { xs: 2, md: 3 }, pb: 3 }}>
+          <Stack spacing={2}>
+          <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap", alignItems: "center" }}>
+            <Typography variant="body2" sx={{ fontWeight: 700, mr: 1 }}>1.</Typography>
+            <Button size="small" variant="contained" onClick={handleCopyGeminiPrompt}>
+              Copy prompt
+            </Button>
+            <Button
+              size="small"
+              component="a"
+              href="https://gemini.google.com/app"
+              target="_blank"
+              rel="noopener noreferrer"
+              variant="outlined"
+            >
+              Open Gemini
+            </Button>
+            <Button size="small" onClick={() => setShowPrompt((value) => !value)}>
+              {showPrompt ? "Hide prompt" : "View prompt"}
+            </Button>
           </Box>
-
-          <Accordion
-            disableGutters
-            elevation={0}
-            sx={{
-              border: "1px solid rgba(15,23,42,0.08)",
-              borderRadius: 1,
-              "&:before": { display: "none" },
-            }}
-          >
-            <AccordionSummary expandIcon={<ExpandMoreIcon />}>
-              <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 1, width: "100%" }}>
-                <Box>
-                  <Typography variant="subtitle2" sx={{ fontWeight: 900 }}>
-                    Gemini Prompt
-                  </Typography>
-                  <Typography variant="caption" color="text.secondary">
-                    Open only when you need to view or copy the exact video instructions.
-                  </Typography>
-                </Box>
-                <Button
-                  size="small"
-                  variant="contained"
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    handleCopyGeminiPrompt();
-                  }}
-                  onFocus={(event) => event.stopPropagation()}
-                >
-                  Copy Prompt
-                </Button>
-              </Box>
-            </AccordionSummary>
-            <AccordionDetails sx={{ pt: 0 }}>
-              <TextField
-                value={GEMINI_REPORT_VIDEO_PROMPT}
-                multiline
-                minRows={3}
-                maxRows={4}
-                InputProps={{ readOnly: true }}
-                fullWidth
-              />
-            </AccordionDetails>
-          </Accordion>
-
+          {showPrompt && (
+            <TextField
+              value={GEMINI_REPORT_VIDEO_PROMPT}
+              multiline
+              minRows={3}
+              maxRows={8}
+              InputProps={{ readOnly: true, sx: { fontSize: "0.8rem", fontFamily: "monospace" } }}
+              fullWidth
+            />
+          )}
+          <Typography variant="body2" sx={{ fontWeight: 700 }}>2. Paste Gemini's answer below and review the matches.</Typography>
           <TextField
             label="Paste Gemini JSON response"
             value={manualGeminiText}
@@ -515,7 +642,10 @@ export default function ReportPage() {
               </Box>
 
               <Stack spacing={1.25}>
-                {manualImportRows.map((row) => (
+                {manualImportRows.map((row) => {
+                  const targetName = getFinalManualPlayerName(row);
+                  const replacesExisting = targetName && existingReportNames.has(targetName);
+                  return (
                   <Box
                     key={row.id}
                     sx={{
@@ -539,11 +669,12 @@ export default function ReportPage() {
                     </Box>
 
                     <FormControl size="small" fullWidth>
-                      <InputLabel>Save As</InputLabel>
+                      <InputLabel shrink>Save As</InputLabel>
                       <Select
                         value={row.selectedPlayerName}
                         onChange={(event) => handleManualImportChoice(row.id, event.target.value)}
                         label="Save As"
+                        notched
                         native
                       >
                         <option value={CUSTOM_PLAYER_VALUE}>Other / custom</option>
@@ -559,22 +690,27 @@ export default function ReportPage() {
                         size="small"
                         value={row.customPlayerName}
                         onChange={(event) => handleManualImportCustomName(row.id, event.target.value)}
+                        error={Boolean(row.customPlayerName && getPlayerNameError(row.customPlayerName))}
+                        helperText={replacesExisting ? "Replaces this player's existing report." : undefined}
                         fullWidth
                       />
                     ) : (
-                      <Typography variant="body2" color="text.secondary">
-                        Ready to save over {row.selectedPlayerName}
+                      <Typography variant="body2" color={replacesExisting ? "warning.dark" : "text.secondary"}>
+                        {replacesExisting
+                          ? `Replaces the existing report for ${row.selectedPlayerName}`
+                          : `Will be saved as ${row.selectedPlayerName}`}
                       </Typography>
                     )}
                   </Box>
-                ))}
+                  );
+                })}
               </Stack>
 
               <Box sx={{ display: "flex", justifyContent: "flex-end" }}>
                 <Button
                   variant="contained"
                   onClick={saveManualGeminiReports}
-                  disabled={loading}
+                  disabled={busy}
                 >
                   Save Accepted Reports
                 </Button>
@@ -582,20 +718,51 @@ export default function ReportPage() {
             </>
           )}
           </Stack>
-        </Paper>
+          </AccordionDetails>
+        </Accordion>
       )}
-    
 
-      {loading ? <CircularProgress color="secondary" /> : (
+      {loadError && (
+        <Alert
+          severity="error"
+          sx={{ mb: 2 }}
+          action={<Button color="inherit" size="small" onClick={loadReports}>Retry</Button>}
+        >
+          {loadError}
+        </Alert>
+      )}
+
+      {initialLoading ? (
+        <Stack spacing={1.5}>
+          <Skeleton variant="rectangular" height={72} sx={{ borderRadius: 2 }} />
+          <Skeleton variant="rectangular" height={72} sx={{ borderRadius: 2 }} />
+          <Skeleton variant="rectangular" height={72} sx={{ borderRadius: 2 }} />
+        </Stack>
+      ) : (
         <ReportResultTable
           structuredResults={structuredResults}
           labels={labels}
           templateKeys={templateKeys}
           onEdit={handleEdit}
-          onDelete={handleDelete}
+          onCommit={handleCommit}
+          onDelete={requestDelete}
         />
       )}
+
+      <Dialog open={Boolean(deletePrompt)} onClose={deleteBusy ? undefined : () => setDeletePrompt(null)}>
+        <DialogTitle>Delete report?</DialogTitle>
+        <DialogContent>
+          <DialogContentText>
+            This permanently deletes the battle report for <b>{deletePrompt}</b> and updates the global KPT totals. This can't be undone.
+          </DialogContentText>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setDeletePrompt(null)} disabled={deleteBusy}>Cancel</Button>
+          <Button color="error" variant="contained" onClick={confirmDelete} disabled={deleteBusy}>
+            {deleteBusy ? "Deleting..." : "Delete"}
+          </Button>
+        </DialogActions>
+      </Dialog>
     </Box>
   );
 }
-

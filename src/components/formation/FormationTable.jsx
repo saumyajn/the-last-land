@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState, useRef } from "react";
 import {
   Box,
+  InputBase,
   TextField,
   Paper,
   Table,
@@ -16,13 +17,40 @@ import {
   Button,
   useMediaQuery,
   Alert,
+  Skeleton,
+  Snackbar,
 } from "@mui/material";
 import { useTheme } from "@mui/material/styles";
 import { db } from "../../utils/firebase";
 import { doc, setDoc, getDoc } from "firebase/firestore";
 import ContentCopyIcon from "@mui/icons-material/ContentCopy";
 import { usePermissionSnackbar } from "../Permissions";
-import { normalizeThresholds } from "../../utils/colorUtils";
+import { getRenderableThresholdColor, normalizeThresholds } from "../../utils/colorUtils";
+import { getThresholdGroupLabel } from "../../utils/thresholdLabels";
+
+const SAVE_DEBOUNCE_MS = 500;
+
+// Lightweight bordered number input: the formation tables render ~140 of these,
+// so they skip the heavier TextField wrappers.
+const cellNumberSx = {
+  width: "100%",
+  minWidth: 0,
+  border: "1px solid rgba(15,23,42,0.18)",
+  borderRadius: 1,
+  backgroundColor: "#fff",
+  transition: "border-color 120ms ease, box-shadow 120ms ease",
+  "&:hover": { borderColor: "rgba(15,23,42,0.4)" },
+  "&.Mui-focused": { borderColor: "primary.main", boxShadow: "0 0 0 2px rgba(29,78,216,0.15)" },
+  "& input": {
+    px: 0.5,
+    py: 0.75,
+    textAlign: "center",
+    fontSize: "0.8rem",
+    fontVariantNumeric: "tabular-nums",
+    MozAppearance: "textfield",
+  },
+  "& input::-webkit-outer-spin-button, & input::-webkit-inner-spin-button": { WebkitAppearance: "none", margin: 0 },
+};
 
 const troopValueFields = ["at10", "at9", "at8", "at7", "ct10", "ct9", "ct8", "ct7", "st10", "st9", "st8", "st7"];
 const troopGroups = [
@@ -167,6 +195,13 @@ export default function FormationTable({ label, groupedData = null, isAdmin, typ
   const [killData, setKillData] = useState(() => calculateKillTable());
   const [isEdited, setIsEdited] = useState(false);
   const [saveError, setSaveError] = useState("");
+  const [loaded, setLoaded] = useState(false);
+  const [thresholdList, setThresholdList] = useState([]);
+  const [countDrafts, setCountDrafts] = useState({});
+  const [copyStatus, setCopyStatus] = useState(null);
+  const pendingRowsRef = useRef(null);
+  const pendingKillsRef = useRef(null);
+  const killSaveTimer = useRef(null);
   const previousGroupedData = useRef(null);
   const previousRecalculateToken = useRef(recalculateToken);
   const { showNoPermission } = usePermissionSnackbar();
@@ -195,7 +230,8 @@ export default function FormationTable({ label, groupedData = null, isAdmin, typ
       const formationData = formationSnap.exists() ? formationSnap.data() : {};
       const thresholdData = thresholdsSnap.exists() ? normalizeThresholds(thresholdsSnap.data().thresholds) : [];
       const nextKillData = calculateKillTable(settingData, killsSnap.exists() ? killsSnap.data() : {});
-      const colorOrder = thresholdData.map(t => t.name);
+      // Unnamed thresholds are keyed by color, so fall back to the color for ordering.
+      const colorOrder = thresholdData.map(t => t.name || t.color);
       const shouldForceRecalculate = previousRecalculateToken.current !== recalculateToken;
 
       const totalTroops = parseFloat(settingData.damage_troops || 0);
@@ -305,6 +341,8 @@ export default function FormationTable({ label, groupedData = null, isAdmin, typ
       }
 
       formattedRows.sort((a, b) => colorOrder.indexOf(b.group) - colorOrder.indexOf(a.group));
+      setThresholdList(thresholdData);
+      setCountDrafts({});
       setRows(formattedRows);
       setKillData(nextKillData);
       setIsEdited(false);
@@ -319,6 +357,8 @@ export default function FormationTable({ label, groupedData = null, isAdmin, typ
     } catch (err) {
       console.error("Error fetching formation:", err);
       setSaveError("Formation data could not be loaded or saved. Please reload and try again.");
+    } finally {
+      setLoaded(true);
     }
   }, [groupedData, isAdmin, killsDocName, label, recalculateToken, settingDocName]);
 
@@ -335,10 +375,10 @@ export default function FormationTable({ label, groupedData = null, isAdmin, typ
       showNoPermission();
       return;
     }
-    const updated = [...rows];
     const count = parseInt(value);
     if (isNaN(count) || count < 0) return;
 
+    const updated = rows.map((row) => ({ ...row }));
     updated[idx].count = count;
     const totalDamage = updated.reduce((sum, row) => (!isNaN(row.damage) && row.damage > 0)
       ? sum + row.damage * row.count : sum, 0);
@@ -365,6 +405,23 @@ export default function FormationTable({ label, groupedData = null, isAdmin, typ
 
     setRows(updated);
     setIsEdited(true);
+  };
+
+  const handleCountInput = (idx, value) => {
+    if (!isAdmin) {
+      showNoPermission();
+      return;
+    }
+    setCountDrafts((prev) => ({ ...prev, [idx]: value }));
+    if (value !== "") handleChange(idx, value);
+  };
+
+  const handleCountBlur = (idx) => {
+    setCountDrafts((prev) => {
+      const next = { ...prev };
+      delete next[idx];
+      return next;
+    });
   };
 
   const handleTroopValueChange = (idx, field, value) => {
@@ -432,20 +489,33 @@ export default function FormationTable({ label, groupedData = null, isAdmin, typ
     );
 
     setKillData(nextKillData);
+    pendingKillsRef.current = buildKillPayload(nextKillData);
+    clearTimeout(killSaveTimer.current);
+    killSaveTimer.current = setTimeout(saveKills, SAVE_DEBOUNCE_MS);
+  };
+
+  async function saveKills() {
+    const payload = pendingKillsRef.current;
+    if (!payload) return;
+    pendingKillsRef.current = null;
     try {
-      await setDoc(doc(db, "formation", killsDocName), buildKillPayload(nextKillData));
+      await setDoc(doc(db, "formation", killsDocName), payload);
       setSaveError("");
     } catch (error) {
       console.error("Error saving kill table:", error);
       setSaveError("Guard-kill values could not be saved. Change the multiplier to retry.");
     }
-  };
+  }
 
   useEffect(() => {
+    if (!isAdmin || !isEdited) return undefined;
+    pendingRowsRef.current = buildFormationPayload(rows);
     const uploadToFirestore = async () => {
-      if (!isAdmin || !isEdited) return;
+      const payload = pendingRowsRef.current;
+      if (!payload) return;
+      pendingRowsRef.current = null;
       try {
-        await setDoc(doc(db, "formation", `${label}`), buildFormationPayload(rows));
+        await setDoc(doc(db, "formation", `${label}`), payload);
         if (process.env.NODE_ENV === "development") {
           console.log("Formation data uploaded successfully.");
         }
@@ -456,56 +526,61 @@ export default function FormationTable({ label, groupedData = null, isAdmin, typ
         setSaveError("Formation rows could not be saved. Change a value to retry.");
       }
     };
-    uploadToFirestore();
+    // Wait for typing to pause instead of writing on every keystroke.
+    const timer = setTimeout(uploadToFirestore, SAVE_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
   }, [rows, label, isAdmin, isEdited, type]);
 
+  // Flush edits that are still waiting on the debounce if the page is left.
+  const flushRef = useRef({ label, killsDocName });
+  useEffect(() => { flushRef.current = { label, killsDocName }; }, [label, killsDocName]);
+  useEffect(() => {
+    const rowsRef = pendingRowsRef;
+    const killsRef = pendingKillsRef;
+    const timerRef = killSaveTimer;
+    return () => {
+      clearTimeout(timerRef.current);
+      const { label: docLabel, killsDocName: killsDoc } = flushRef.current;
+      if (rowsRef.current) setDoc(doc(db, "formation", `${docLabel}`), rowsRef.current).catch((error) => console.error("Error saving formation rows:", error));
+      if (killsRef.current) setDoc(doc(db, "formation", killsDoc), killsRef.current).catch((error) => console.error("Error saving kill table:", error));
+    };
+  }, []);
+
+  const getGroupLabel = (group) => getThresholdGroupLabel(group, thresholdList);
+  const getGroupColor = (group) => {
+    const match = thresholdList.find((t) => t.name === group || t.color === group);
+    return match ? getRenderableThresholdColor(match.color) : null;
+  };
+
   const handleCopy = (row) => {
-    const text = `${row.group}- Archers-${row.at10}k-${row.at9}k-${row.at8}k-${row.at7}k.. Cavalry-${row.ct10}k-${row.ct9}k-${row.ct8}k-${row.ct7}k.. Siege-${row.st10}k-${row.st9}k-${row.st8}k-${row.st7}k`;
-    navigator.clipboard.writeText(text);
+    const text = `${getGroupLabel(row.group)}- Archers-${row.at10}k-${row.at9}k-${row.at8}k-${row.at7}k.. Cavalry-${row.ct10}k-${row.ct9}k-${row.ct8}k-${row.ct7}k.. Siege-${row.st10}k-${row.st9}k-${row.st8}k-${row.st7}k`;
+    const result = navigator.clipboard.writeText(text);
+    Promise.resolve(result)
+      .then(() => setCopyStatus({ severity: "success", text: `${getGroupLabel(row.group)} values copied.` }))
+      .catch((error) => {
+        console.error("Copy failed:", error);
+        setCopyStatus({ severity: "error", text: "Could not copy. Your browser blocked clipboard access." });
+      });
   };
   const totalDamage = rows.reduce((sum, row) => sum + row.damage * row.count, 0).toFixed(2);
   const totalColumnSum = rows.reduce((sum, row) => sum + (parseFloat(row.total) || 0), 0).toFixed(2);
   const renderTroopInput = (row, idx, field) => (
-    <TextField
+    <InputBase
       type="number"
       value={row[field]}
       onChange={(e) => handleTroopValueChange(idx, field, e.target.value)}
-      size="small"
-      inputProps={{ min: 0, step: 0.5, "aria-label": `${field.toUpperCase()} for ${row.group}` }}
-      sx={{
-        width: "100%",
-        minWidth: 0,
-        '& .MuiInputBase-input': {
-          px: 0.25,
-          py: 0.75,
-          textAlign: 'center',
-          fontSize: '0.74rem',
-          fontVariantNumeric: 'tabular-nums',
-          '&::-webkit-inner-spin-button, &::-webkit-outer-spin-button': { WebkitAppearance: 'none', margin: 0 },
-          MozAppearance: 'textfield',
-        },
-      }}
+      inputProps={{ min: 0, step: 0.5, "aria-label": `${field.toUpperCase()} for ${getGroupLabel(row.group)}` }}
+      sx={cellNumberSx}
     />
   );
   const renderCountInput = (row, idx) => (
-    <TextField
+    <InputBase
       type="number"
-      value={row.count}
-      onChange={(e) => handleChange(idx, e.target.value)}
-      size="small"
-      inputProps={{ min: 0, step: 1, "aria-label": `Count for ${row.group}` }}
-      sx={{
-        width: "100%",
-        '& .MuiInputBase-input': {
-          px: 0.25,
-          py: 0.75,
-          textAlign: 'center',
-          fontSize: '0.78rem',
-          fontVariantNumeric: 'tabular-nums',
-          '&::-webkit-inner-spin-button, &::-webkit-outer-spin-button': { WebkitAppearance: 'none', margin: 0 },
-          MozAppearance: 'textfield',
-        },
-      }}
+      value={countDrafts[idx] ?? row.count}
+      onChange={(e) => handleCountInput(idx, e.target.value)}
+      onBlur={() => handleCountBlur(idx)}
+      inputProps={{ min: 0, step: 1, "aria-label": `Count for ${getGroupLabel(row.group)}` }}
+      sx={cellNumberSx}
     />
   );
   const renderKillMultiplier = (role) => (
@@ -513,14 +588,24 @@ export default function FormationTable({ label, groupedData = null, isAdmin, typ
       type="number"
       value={killData[`${role}Multiplier`]}
       onChange={handleKillMultiplierChange(`${role}Multiplier`)}
+      onBlur={() => { if (pendingKillsRef.current) { clearTimeout(killSaveTimer.current); saveKills(); } }}
       size="small"
       inputProps={{ min: 0, step: 0.1, "aria-label": `${role[0].toUpperCase()}${role.slice(1)} guard-kill multiplier` }}
       sx={{ width: "100%", maxWidth: 92 }}
     />
   );
+  const renderGroupName = (group) => {
+    const swatch = getGroupColor(group);
+    return (
+      <Box component="span" sx={{ display: "inline-flex", alignItems: "center", gap: 0.75 }}>
+        {swatch && <Box component="span" sx={{ width: 10, height: 10, borderRadius: "50%", backgroundColor: swatch, border: "1px solid rgba(15,23,42,0.2)", flexShrink: 0 }} />}
+        <span>{getGroupLabel(group)}</span>
+      </Box>
+    );
+  };
   const renderCopyButton = (row) => (
     <Tooltip title="Copy values">
-      <IconButton size="small" onClick={() => handleCopy(row)} aria-label={`Copy ${row.group} values`}>
+      <IconButton size="small" onClick={() => handleCopy(row)} aria-label={`Copy ${getGroupLabel(row.group)} values`}>
         <ContentCopyIcon fontSize="small" />
       </IconButton>
     </Tooltip>
@@ -541,23 +626,37 @@ export default function FormationTable({ label, groupedData = null, isAdmin, typ
       >
         <Box sx={{ mb: 2, display: "flex", justifyContent: "space-between", alignItems: { xs: "flex-start", sm: "center" }, gap: 1.5, flexDirection: { xs: "column", sm: "row" } }}>
           <Typography variant="h6">
-            Total Damage: {totalDamage}
+            Total Damage: {Number(totalDamage).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
           </Typography>
           <Button variant="outlined" color="secondary" size="small" onClick={handleReload}>
             Reload Data
           </Button>
         </Box>
 
-        {!isCompact && <TableContainer sx={{ maxHeight: "72dvh", borderRadius: 2, border: "1px solid rgba(15,23,42,0.08)", overflowX: "hidden" }}>
+        {loaded && rows.length === 0 && (
+          <Alert severity="info" sx={{ mb: 2 }}>
+            No damage groups yet. Set up thresholds in Data Upload → Configuration Settings, then press Reload Data.
+          </Alert>
+        )}
+        {!loaded && (
+          <Box sx={{ display: "grid", gap: 1 }}>
+            <Skeleton variant="rectangular" height={36} />
+            <Skeleton variant="rectangular" height={36} />
+            <Skeleton variant="rectangular" height={36} />
+          </Box>
+        )}
+        {loaded && !isCompact && <TableContainer sx={{ maxHeight: "72dvh", borderRadius: 2, border: "1px solid rgba(15,23,42,0.08)", overflowX: "auto" }}>
           <Table size="small" sx={{
             width: "100%",
+            minWidth: 1180,
             tableLayout: "fixed",
             borderCollapse: "separate",
             borderSpacing: 0,
             '& td, & th': {
               border: '1px solid #ddd',
-              p: 0.25,
+              p: 0.5,
               overflowWrap: 'anywhere',
+              fontVariantNumeric: 'tabular-nums',
             },
           }}>
             <colgroup>
@@ -572,7 +671,7 @@ export default function FormationTable({ label, groupedData = null, isAdmin, typ
             </colgroup>
             <TableHead>
               <TableRow>
-                <TableCell rowSpan={2}><b>Group</b></TableCell>
+                <TableCell rowSpan={2} sx={{ position: "sticky", left: 0, zIndex: 3, backgroundColor: "#f8fafc" }}><b>Group</b></TableCell>
                 <TableCell rowSpan={2}><b>Avg Damage</b></TableCell>
                 <TableCell rowSpan={2}><b>Count</b></TableCell>
                 <TableCell rowSpan={2}><b>Troops</b></TableCell>
@@ -606,7 +705,7 @@ export default function FormationTable({ label, groupedData = null, isAdmin, typ
             <TableBody>
               {rows.map((row, idx) => (
                 <TableRow key={idx} hover>
-                  <TableCell>{row.group}</TableCell>
+                  <TableCell sx={{ position: "sticky", left: 0, zIndex: 1, backgroundColor: "#fff" }}>{renderGroupName(row.group)}</TableCell>
                   <TableCell>{row.damage}</TableCell>
                   <TableCell>{renderCountInput(row, idx)}</TableCell>
                   <TableCell>{row.troops}</TableCell>
@@ -643,11 +742,11 @@ export default function FormationTable({ label, groupedData = null, isAdmin, typ
           </Table>
         </TableContainer>}
 
-        {isCompact && <Box sx={{ borderTop: "1px solid rgba(15,23,42,0.12)" }}>
+        {loaded && isCompact && <Box sx={{ borderTop: "1px solid rgba(15,23,42,0.12)" }}>
           {rows.map((row, idx) => (
             <Box key={row.group} sx={{ py: 1.5, borderBottom: "1px solid rgba(15,23,42,0.12)" }}>
               <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "center", mb: 1 }}>
-                <Typography variant="subtitle2" sx={{ fontWeight: 800 }}>{row.group}</Typography>
+                <Typography variant="subtitle2" component="div" sx={{ fontWeight: 800 }}>{renderGroupName(row.group)}</Typography>
                 {renderCopyButton(row)}
               </Box>
               <Box sx={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 1, mb: 1.5 }}>
@@ -757,6 +856,11 @@ export default function FormationTable({ label, groupedData = null, isAdmin, typ
           </Box>
         </Box>}
       </Paper>
+      <Snackbar open={Boolean(copyStatus)} autoHideDuration={2500} onClose={() => setCopyStatus(null)} anchorOrigin={{ vertical: "bottom", horizontal: "center" }}>
+        <Alert severity={copyStatus?.severity || "success"} variant="filled" onClose={() => setCopyStatus(null)}>
+          {copyStatus?.text}
+        </Alert>
+      </Snackbar>
     </Box>
   );
 

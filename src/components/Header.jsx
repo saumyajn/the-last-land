@@ -1,6 +1,6 @@
 import { useContext, useState, useEffect } from "react";
 import {
-  Box, Avatar, AppBar, Toolbar, IconButton, Typography, Button,
+  Box, Avatar, AppBar, Toolbar, IconButton, Typography, Button, ButtonBase,
   useMediaQuery, Menu, MenuItem, Chip, Snackbar, Alert
 } from "@mui/material";
 import MenuIcon from '@mui/icons-material/Menu';
@@ -11,14 +11,14 @@ import VisibilityIcon from '@mui/icons-material/Visibility';
 import { useTheme } from "@mui/material/styles";
 import { useLocation, useNavigate } from "react-router-dom";
 import { signInWithGoogle, logout } from "../utils/auth";
-import { AuthContext } from "../utils/authContext"
+import { AuthContext } from "../utils/authContext";
 
 export default function Header() {
   const { user, isAdmin, isEmulatorMode } = useContext(AuthContext);
   const [anchorEl, setAnchorEl] = useState(null);
   const [loginError, setLoginError] = useState("");
   const theme = useTheme();
-  const isMobile = useMediaQuery(theme.breakpoints.down("sm"));
+  const isMobile = useMediaQuery(theme.breakpoints.down("sm"), { noSsr: true });
   const location = useLocation();
   const navigate = useNavigate();
 
@@ -42,12 +42,23 @@ export default function Header() {
     }
   };
 
+  const handleLogout = async () => {
+    handleMenuClose();
+    try {
+      await logout();
+    } catch (error) {
+      console.error("Logout failed:", error);
+      setLoginError("Logout failed. Please try again.");
+    }
+  };
+
   const isMenuOpen = Boolean(anchorEl);
   const roleLabel = isAdmin ? (isEmulatorMode ? "Emulator Admin" : "Admin") : "Overview only";
   const roleIcon = isAdmin ? <AdminPanelSettingsIcon /> : <VisibilityIcon />;
 
   return (
-    <Box sx={{ backgroundColor: 'background.paper' }}>
+    <>
+      {/* The AppBar must be a direct child of the full-height layout box for position: sticky to work. */}
       <AppBar
         position="sticky"
         elevation={0}
@@ -55,26 +66,29 @@ export default function Header() {
           top: 0,
           zIndex: 30,
           color: 'text.primary',
-          background: 'rgba(230, 202, 235, 0.92)',
+          background: 'rgba(255, 255, 255, 0.92)',
           backdropFilter: 'blur(16px)',
           borderBottom: '1px solid rgba(15,23,42,0.08)',
         }}
       >
         <Toolbar sx={{ justifyContent: 'space-between', minHeight: { xs: 60, md: 68 } }}>
-          <Box display="flex" alignItems="center" sx={{ flexGrow: 1 }}>
-            <Avatar
-              src="/logo192.png"
-              alt="Logo"
-              sx={{
-                width: 42,
-                height: 42,
-                mr: 1.5,
-                cursor: 'pointer',
-                border: '1px solid rgba(15,23,42,0.1)',
-                boxShadow: '0 8px 20px rgba(15,23,42,0.1)',
-              }}
+          <Box display="flex" alignItems="center" sx={{ flexGrow: 1, minWidth: 0 }}>
+            <ButtonBase
               onClick={() => navigate("/")}
-            />
+              aria-label="Go to Overview"
+              sx={{ borderRadius: '50%', mr: 1.5, flexShrink: 0 }}
+            >
+              <Avatar
+                src="/logo192.png"
+                alt="Silent Analytics logo"
+                sx={{
+                  width: 42,
+                  height: 42,
+                  border: '1px solid rgba(15,23,42,0.1)',
+                  boxShadow: '0 8px 20px rgba(15,23,42,0.1)',
+                }}
+              />
+            </ButtonBase>
             <Box sx={{ minWidth: 0 }}>
               <Typography variant="h6" noWrap sx={{ fontWeight: 900, lineHeight: 1.1, color: 'text.primary' }}>
                 Silent Analytics
@@ -100,7 +114,7 @@ export default function Header() {
                   keepMounted
                 >
                   <MenuItem disabled>{user.displayName} ({roleLabel})</MenuItem>
-                  <MenuItem onClick={() => { logout(); handleMenuClose(); }}>
+                  <MenuItem onClick={handleLogout}>
                     <LogoutIcon sx={{ mr: 1 }} /> Logout
                   </MenuItem>
                 </Menu>
@@ -122,14 +136,14 @@ export default function Header() {
                     '& .MuiChip-icon': { color: 'inherit' },
                   }}
                 />
-                <Button variant="outlined" size="small" color="primary" onClick={logout}>
-                  <LogoutIcon sx={{ mr: 1 }} /> Logout
+                <Button variant="outlined" size="small" color="primary" onClick={handleLogout} startIcon={<LogoutIcon />}>
+                  Logout
                 </Button>
               </>
             )
           ) : (
-            <Button variant="contained" size="small" color="primary" onClick={handleLogin}>
-              <LoginIcon sx={{ mr: 1 }} /> Login
+            <Button variant="contained" size="small" color="primary" onClick={handleLogin} startIcon={<LoginIcon />}>
+              Login
             </Button>
           )}
         </Toolbar>
@@ -139,6 +153,6 @@ export default function Header() {
           {loginError}
         </Alert>
       </Snackbar>
-    </Box>
+    </>
   );
 }

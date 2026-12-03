@@ -5,8 +5,6 @@ import { getColorByThreshold, getRenderableThresholdColor } from "../../utils/co
 
 const HISTOGRAM_WIDTH = 1120;
 const HISTOGRAM_HEIGHT = 430;
-const THRESHOLD_WIDTH = 1120;
-const THRESHOLD_HEIGHT = 230;
 const PADDING = { left: 64, right: 30, top: 44, bottom: 58 };
 
 const formatDamage = (value) => Number(value || 0).toFixed(2);
@@ -99,9 +97,11 @@ export default function DamageCharts({ data = {}, thresholds = [] }) {
       const height = (bin.players.length / maxCount) * plotHeight;
       const y = baseline - height;
       const dotGap = height > 28 ? height / (bin.players.length + 1) : 18;
+      // Names overlap once dots are closer than one text line; fall back to hover tooltips.
+      const showLabels = dotGap >= 12 && bin.players.length <= 12;
       const dots = bin.players.map((player, playerIndex) => {
         const dotX = x + Math.max(8, barWidth * 0.16);
-        const dotY = Math.min(baseline - 16, baseline - dotGap * (playerIndex + 1));
+        const dotY = Math.max(PADDING.top + 6, Math.min(baseline - 16, baseline - dotGap * (playerIndex + 1)));
         return {
           ...player,
           x: dotX,
@@ -116,6 +116,7 @@ export default function DamageCharts({ data = {}, thresholds = [] }) {
         height,
         barWidth,
         dots,
+        showLabels,
       };
     });
 
@@ -151,7 +152,7 @@ export default function DamageCharts({ data = {}, thresholds = [] }) {
           border: "1px solid rgba(15,23,42,0.08)",
           borderRadius: 2,
           background: "linear-gradient(180deg, #ffffff 0%, #f8fafc 100%)",
-          boxShadow: "0 18px 42px rgba(15,23,42,0.06)",
+          boxShadow: "none",
         }}
       >
         <Stack direction={{ xs: "column", sm: "row" }} justifyContent="space-between" gap={1.5} sx={{ mb: 1.5 }}>
@@ -160,7 +161,7 @@ export default function DamageCharts({ data = {}, thresholds = [] }) {
               Average Damage Distribution
             </Typography>
             <Typography variant="body2" color="text.secondary">
-              X-axis is percent of max Average Damage. Y-axis is number of players in each band.
+              X-axis is percent of max Average Damage. Y-axis is number of players in each band. Hover a marker to see the player.
             </Typography>
           </Box>
           <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
@@ -175,7 +176,7 @@ export default function DamageCharts({ data = {}, thresholds = [] }) {
             viewBox={`0 0 ${HISTOGRAM_WIDTH} ${HISTOGRAM_HEIGHT}`}
             role="img"
             aria-label="Average damage percentage distribution bar chart"
-            sx={{ display: "block", width: "100%", minWidth: 840, height: "auto" }}
+            sx={{ display: "block", width: "100%", minWidth: 640, height: "auto" }}
           >
             <rect x="0" y="0" width={HISTOGRAM_WIDTH} height={HISTOGRAM_HEIGHT} rx="10" fill="#f8fafc" />
             {chart.yTicks.map((tick) => {
@@ -206,12 +207,12 @@ export default function DamageCharts({ data = {}, thresholds = [] }) {
                   width={bin.barWidth}
                   height={Math.max(2, bin.height)}
                   rx="6"
-                  fill={bin.players.length ? "#e1abe8" : "#e2e8f0"}
+                  fill={bin.players.length ? "#93c5fd" : "#e2e8f0"}
                   opacity={bin.players.length ? 0.78 : 0.8}
                 >
                   <title>{`${bin.label}: ${bin.players.length} player${bin.players.length === 1 ? "" : "s"}`}</title>
                 </rect>
-                <text x={bin.x + bin.barWidth / 2} y={bin.y - 10} textAnchor="middle" fontSize="12" fontWeight="800" fill="#0f172a">
+                <text x={bin.x + bin.barWidth * 0.72} y={Math.max(PADDING.top - 8, bin.y - 10)} textAnchor="middle" fontSize="12" fontWeight="800" fill="#0f172a">
                   {bin.players.length}
                 </text>
                 <text x={bin.x + bin.barWidth / 2} y={HISTOGRAM_HEIGHT - 34} textAnchor="middle" fontSize="11" fill="#64748b">
@@ -230,9 +231,11 @@ export default function DamageCharts({ data = {}, thresholds = [] }) {
                       stroke="#ffffff"
                       strokeWidth="1"
                     />
-                    <text x={dot.x + 8} y={dot.y + 3.5} fontSize="9" fill="#334155">
-                      {getShortName(dot.name)}
-                    </text>
+                    {bin.showLabels && (
+                      <text x={dot.x + 8} y={dot.y + 3.5} fontSize="9" fill="#334155">
+                        {getShortName(dot.name)}
+                      </text>
+                    )}
                   </g>
                 ))}
               </g>
@@ -249,7 +252,7 @@ export default function DamageCharts({ data = {}, thresholds = [] }) {
           border: "1px solid rgba(15,23,42,0.08)",
           borderRadius: 2,
           backgroundColor: "#ffffff",
-          boxShadow: "0 18px 42px rgba(15,23,42,0.06)",
+          boxShadow: "none",
         }}
       >
         <Stack direction={{ xs: "column", sm: "row" }} justifyContent="space-between" gap={1.5} sx={{ mb: 1.5 }}>
@@ -264,52 +267,33 @@ export default function DamageCharts({ data = {}, thresholds = [] }) {
           <Chip size="small" label={`${formatDamage(chart.min)} - ${formatDamage(chart.max)}`} />
         </Stack>
 
-        <Box sx={{ width: "100%", overflowX: "auto" }}>
-          <Box
-            component="svg"
-            viewBox={`0 0 ${THRESHOLD_WIDTH} ${THRESHOLD_HEIGHT}`}
-            role="img"
-            aria-label="Eight part average damage threshold chart"
-            sx={{ display: "block", width: "100%", minWidth: 840, height: "auto" }}
-          >
-            <rect x="0" y="0" width={THRESHOLD_WIDTH} height={THRESHOLD_HEIGHT} rx="10" fill="#f8fafc" />
-            {chart.bands.map((band, index) => {
-              const bandWidth = (THRESHOLD_WIDTH - PADDING.left - PADDING.right) / chart.bands.length;
-              const x = PADDING.left + index * bandWidth;
-              return (
-                <g key={band.label}>
-                  <rect
-                    x={x}
-                    y={62}
-                    width={bandWidth - 6}
-                    height={78}
-                    rx="8"
-                    fill={`rgba(${37 + index * 12}, ${99 + index * 7}, ${235 - index * 14}, ${0.18 + index * 0.045})`}
-                    stroke="rgba(15,23,42,0.08)"
-                  >
-                    <title>{`${band.label}: ${formatDamage(band.start)} to ${formatDamage(band.end)}. Mid ${formatDamage(band.midpoint)}`}</title>
-                  </rect>
-                  <text x={x + bandWidth / 2 - 3} y={90} textAnchor="middle" fontSize="15" fontWeight="900" fill="#0f172a">
-                    {band.label}
-                  </text>
-                  <text x={x + bandWidth / 2 - 3} y={114} textAnchor="middle" fontSize="11" fill="#334155">
-                    {formatDamage(band.start)}
-                  </text>
-                  <text x={x + bandWidth / 2 - 3} y={130} textAnchor="middle" fontSize="11" fill="#64748b">
-                    to {formatDamage(band.end)}
-                  </text>
-                  <line x1={x} y1={154} x2={x} y2={166} stroke="#94a3b8" />
-                  <text x={x} y={184} textAnchor="middle" fontSize="10" fill="#64748b">
-                    {formatDamage(band.start)}
-                  </text>
-                </g>
-              );
-            })}
-            <line x1={PADDING.left} y1={154} x2={THRESHOLD_WIDTH - PADDING.right} y2={154} stroke="#94a3b8" />
-            <text x={THRESHOLD_WIDTH - PADDING.right} y={184} textAnchor="middle" fontSize="10" fill="#64748b">
-              {formatDamage(chart.max)}
-            </text>
-          </Box>
+        <Box
+          sx={{
+            display: "grid",
+            gridTemplateColumns: { xs: "repeat(2, minmax(0, 1fr))", sm: "repeat(4, minmax(0, 1fr))", lg: "repeat(8, minmax(0, 1fr))" },
+            gap: 1,
+          }}
+        >
+          {chart.bands.map((band, index) => {
+            const strength = index / Math.max(1, chart.bands.length - 1);
+            return (
+              <Box
+                key={band.label}
+                title={`${band.label}: ${formatDamage(band.start)} to ${formatDamage(band.end)}. Mid ${formatDamage(band.midpoint)}`}
+                sx={{
+                  p: 1.25,
+                  borderRadius: 2,
+                  border: "1px solid rgba(29,78,216,0.16)",
+                  backgroundColor: `rgba(29, 78, 216, ${0.05 + strength * 0.2})`,
+                  textAlign: "center",
+                }}
+              >
+                <Typography variant="subtitle2" sx={{ fontWeight: 900, color: "primary.dark" }}>{band.label}</Typography>
+                <Typography variant="body2" sx={{ fontWeight: 700, fontVariantNumeric: "tabular-nums" }}>{formatDamage(band.start)}</Typography>
+                <Typography variant="caption" color="text.secondary" sx={{ fontVariantNumeric: "tabular-nums" }}>to {formatDamage(band.end)}</Typography>
+              </Box>
+            );
+          })}
         </Box>
       </Paper>
     </Stack>

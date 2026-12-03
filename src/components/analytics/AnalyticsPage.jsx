@@ -14,12 +14,13 @@ import {
     TableHead,
     TableRow,
     Paper,
-    Divider, Skeleton, Stack,
+    Alert, Skeleton, Stack,
     TableFooter
 } from "@mui/material";
 import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import AnalyticsSummary from "./AnalyticsSummary";
 import ExportToGoogleSheet from './ExportSheets';
+import PageHeader from "../PageHeader";
 import { AuthContext } from "../../utils/authContext";
 import { TROOP_ORDER } from "../../utils/appConstants";
 import { calculateTroopTypeSummary } from "../../utils/troopSummaryCalculations";
@@ -29,12 +30,16 @@ export default function AnalyticsPage() {
     const { isAdmin } = useContext(AuthContext);
     const [combinedData, setCombinedData] = useState({});
     const [loading, setLoading] = useState(true);
+    const [hasSummary, setHasSummary] = useState(true);
+    const [loadError, setLoadError] = useState("");
 
     useEffect(() => {
         setLoading(true);
         const summaryRef = doc(db, "analytics", "troop_type_kpt");
 
         const unsubscribe = onSnapshot(summaryRef, async (docSnap) => {
+            setLoadError("");
+            setHasSummary(docSnap.exists());
             if (docSnap.exists()) {
                 const data = docSnap.data();
                 setCombinedData(data);
@@ -56,6 +61,7 @@ export default function AnalyticsPage() {
             setLoading(false);
         }, (error) => {
             console.error("Error listening to summary:", error);
+            setLoadError("The KPT summary could not be loaded. Check your connection and reload the page.");
             setLoading(false);
         });
 
@@ -73,9 +79,22 @@ export default function AnalyticsPage() {
     const summary = calculateTroopTypeSummary(combinedData);
     const { totals, troopDetails } = summary;
     const totalMarchSize = totals.totalMarchSize;
+    const formatCount = (value) => (Number(value) || 0).toLocaleString();
 
     return (
         <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
+            <PageHeader
+                title="Analytics"
+                subtitle="Troop-type outcomes, per-player KPT/LPT rankings, and spreadsheet export."
+                actions={isAdmin ? <ExportToGoogleSheet /> : null}
+                sx={{ mb: 0 }}
+            />
+            {loadError && <Alert severity="error">{loadError}</Alert>}
+            {!loadError && !hasSummary && (
+                <Alert severity="info">
+                    No troop KPT summary yet. It is created automatically when the first battle report is saved on the Reports page.
+                </Alert>
+            )}
             <Accordion
                 defaultExpanded
                 disableGutters
@@ -97,18 +116,18 @@ export default function AnalyticsPage() {
                 </AccordionSummary>
                 <AccordionDetails>
                     <TableContainer component={Paper} elevation={0} sx={{ borderRadius: 1, border: "1px solid rgba(15,23,42,0.08)" }}>
-                        <Table size="small">
+                        <Table size="small" sx={{ minWidth: 720, "& td, & th": { fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" } }}>
                             <TableHead>
                                 <TableRow>
-                                    <TableCell><b>Troop Type</b></TableCell>
-                                    <TableCell><b>Kills</b></TableCell>
-                                    <TableCell><b>Losses</b></TableCell>
-                                    <TableCell><b>Wounded</b></TableCell>
-                                    <TableCell><b>Survivors</b></TableCell>
-                                    <TableCell><b>KPT</b></TableCell>
-                                    <TableCell><b>LPT</b></TableCell>
-                                    <TableCell><b>March Size</b></TableCell>
-                                    <TableCell><b>% of March</b></TableCell>
+                                    <TableCell>Troop Type</TableCell>
+                                    <TableCell align="right">Kills</TableCell>
+                                    <TableCell align="right">Losses</TableCell>
+                                    <TableCell align="right">Wounded</TableCell>
+                                    <TableCell align="right">Survivors</TableCell>
+                                    <TableCell align="right">KPT</TableCell>
+                                    <TableCell align="right">LPT</TableCell>
+                                    <TableCell align="right">March Size</TableCell>
+                                    <TableCell align="right">% of March</TableCell>
                                 </TableRow>
                             </TableHead>
                             <TableBody>
@@ -124,48 +143,40 @@ export default function AnalyticsPage() {
 
                                     return (
                                     <TableRow key={type}>
-                                        <TableCell>{type}</TableCell>
-                                        <TableCell>{stats.Kills.toLocaleString()}</TableCell>
-                                        <TableCell>{stats.Losses.toLocaleString()}</TableCell>
-                                        <TableCell>{stats.Wounded.toLocaleString()}</TableCell>
-                                        <TableCell>{stats.Survivors.toLocaleString()}</TableCell>
-                                        <TableCell sx={{ fontWeight: 'bold' }}>
+                                        <TableCell sx={{ whiteSpace: "nowrap" }}>{type.replace("_", " ")}</TableCell>
+                                        <TableCell align="right">{formatCount(stats.Kills)}</TableCell>
+                                        <TableCell align="right">{formatCount(stats.Losses)}</TableCell>
+                                        <TableCell align="right">{formatCount(stats.Wounded)}</TableCell>
+                                        <TableCell align="right">{formatCount(stats.Survivors)}</TableCell>
+                                        <TableCell align="right" sx={{ fontWeight: 'bold' }}>
                                             {stats.KPT}
                                         </TableCell>
-                                        <TableCell sx={{ fontWeight: 'bold' }}>
+                                        <TableCell align="right" sx={{ fontWeight: 'bold' }}>
                                             {lpt}
                                         </TableCell>
-                                        <TableCell>{marchSize.toLocaleString()}</TableCell>
-                                        <TableCell>{marchPercent}</TableCell>
+                                        <TableCell align="right">{formatCount(marchSize)}</TableCell>
+                                        <TableCell align="right">{marchPercent}</TableCell>
                                     </TableRow>
                                 )})}
                             </TableBody>
                             <TableFooter>
                                 <TableRow>
                                     <TableCell><b>Total</b></TableCell>
-                                    <TableCell>{totals.Kills.toLocaleString()}</TableCell>
-                                    <TableCell>{totals.Losses.toLocaleString()}</TableCell>
-                                    <TableCell>{totals.Wounded.toLocaleString()}</TableCell>
-                                    <TableCell>{totals.Survivors.toLocaleString()}</TableCell>
-                                    <TableCell>{totals.KPT}</TableCell>
-                                    <TableCell>{totals.LPT}</TableCell>
-                                    <TableCell>{totalMarchSize.toLocaleString()}</TableCell>
-                                    <TableCell>100.00%</TableCell>
+                                    <TableCell align="right">{formatCount(totals.Kills)}</TableCell>
+                                    <TableCell align="right">{formatCount(totals.Losses)}</TableCell>
+                                    <TableCell align="right">{formatCount(totals.Wounded)}</TableCell>
+                                    <TableCell align="right">{formatCount(totals.Survivors)}</TableCell>
+                                    <TableCell align="right">{totals.KPT}</TableCell>
+                                    <TableCell align="right">{totals.LPT}</TableCell>
+                                    <TableCell align="right">{formatCount(totalMarchSize)}</TableCell>
+                                    <TableCell align="right">100.00%</TableCell>
                                 </TableRow>
                             </TableFooter>
                         </Table>
                     </TableContainer>
                 </AccordionDetails>
             </Accordion>
-            <Divider sx={{ my: 1 }} />
-            <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-                {isAdmin && (
-                    <Box sx={{ alignSelf: 'flex-end' }}>
-                        <ExportToGoogleSheet />
-                    </Box>
-                )}
-                <AnalyticsSummary isAdmin={isAdmin} />
-            </Box>
+            <AnalyticsSummary isAdmin={isAdmin} />
         </Box>
     );
 }

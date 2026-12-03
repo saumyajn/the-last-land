@@ -109,6 +109,19 @@ def summarize_model_error(model_name: str, error: Exception) -> str:
     return summary
 
 
+def detect_image_mime_type(image_bytes: bytes) -> str:
+    """Best-effort MIME detection from file signatures; defaults to JPEG."""
+    if image_bytes.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if image_bytes[:4] == b"RIFF" and image_bytes[8:12] == b"WEBP":
+        return "image/webp"
+    if image_bytes[:6] in (b"GIF87a", b"GIF89a"):
+        return "image/gif"
+    if image_bytes[4:12] in (b"ftypheic", b"ftypheix", b"ftyphevc", b"ftypmif1"):
+        return "image/heic"
+    return "image/jpeg"
+
+
 def remove_negative_signs(value):
     if isinstance(value, dict):
         return {key: remove_negative_signs(nested_value) for key, nested_value in value.items()}
@@ -197,6 +210,7 @@ def process_image_extraction(req: https_fn.CallableRequest) -> dict:
     try:
         client = get_gemini_client()
         image_bytes = base64.b64decode(image_base64)
+        image_mime_type = detect_image_mime_type(image_bytes)
         response = None
         model_errors = []
         for model_name in get_gemini_model_candidates():
@@ -207,7 +221,7 @@ def process_image_extraction(req: https_fn.CallableRequest) -> dict:
                         prompt,
                         types.Part.from_bytes(
                             data=image_bytes,
-                            mime_type="image/jpeg",
+                            mime_type=image_mime_type,
                         ),
                     ],
                 )

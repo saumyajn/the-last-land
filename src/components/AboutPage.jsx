@@ -1,6 +1,6 @@
 import React, { useContext } from "react";
 import { useNavigate } from "react-router-dom";
-import { Box, Button, Chip, Paper, Stack, Typography } from "@mui/material";
+import { Alert, Box, Button, Chip, Paper, Stack, Typography } from "@mui/material";
 import QueryStatsIcon from "@mui/icons-material/QueryStats";
 import SecurityIcon from "@mui/icons-material/Security";
 import BarChartIcon from "@mui/icons-material/BarChart";
@@ -40,7 +40,7 @@ const proofItems = [
 
 export default function AboutPage() {
   const navigate = useNavigate();
-  const { isAdmin } = useContext(AuthContext);
+  const { isAdmin, user, authReady } = useContext(AuthContext);
 
   return (
     <Box sx={{ display: "grid", gap: 3 }}>
@@ -74,6 +74,12 @@ export default function AboutPage() {
             <Typography variant="body1" color="text.secondary" sx={{ maxWidth: 780, lineHeight: 1.75, mb: 3 }}>
               Upload screenshots, extract structured data, compare performance, tune formations, and export reports while keeping real Firebase data protected from local experiments.
             </Typography>
+            {authReady && user && !isAdmin && (
+              <Alert severity="info" sx={{ maxWidth: 780 }}>
+                You are signed in as {user.email}, which doesn't have admin access. Data Upload, Analytics,
+                Formations, and Reports are only available to admin accounts. Ask the site owner if you need access.
+              </Alert>
+            )}
             {isAdmin && (
               <Stack direction={{ xs: "column", sm: "row" }} spacing={1.5}>
                 <Button variant="contained" size="large" onClick={() => navigate("/stats")} startIcon={<PlayArrowIcon />}>
@@ -92,7 +98,7 @@ export default function AboutPage() {
             }}
           >
             <Typography variant="overline" color="text.secondary" sx={{ fontWeight: 800 }}>
-              Engineering proof
+              Under the hood
             </Typography>
             <Stack spacing={1.25} sx={{ mt: 1.5 }}>
               {proofItems.map((item) => (

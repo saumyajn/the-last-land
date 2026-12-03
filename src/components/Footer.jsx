@@ -10,7 +10,6 @@ export default function Footer() {
     <Box
       component="footer"
       sx={{
-      
         mt: 6,
         py: 3,
         px: { xs: 2, md: 4 },
@@ -24,8 +23,8 @@ export default function Footer() {
         sx={{
           display: 'flex',
           flexDirection: { xs: 'column', md: 'row' },
-          justifyContent: 'space-between',
-          alignItems: { xs: 'flex-start', md: 'center' },
+          justifyContent: isAdmin ? 'space-between' : { xs: 'center', md: 'flex-end' },
+          alignItems: 'center',
           gap: { xs: 2, md: 0 },
           textAlign: { xs: 'center', md: 'left' },
         }}
@@ -35,9 +34,9 @@ export default function Footer() {
             <Typography variant="body2">
               Built with <strong>React</strong>, <strong>Firebase Auth</strong>, <strong>Firestore</strong>, <strong>Gemini API</strong>, <strong>Material UI</strong>
             </Typography>
-            <Box sx={{ display: 'flex', gap: 2, justifyContent: 'center', alignItems:'center' }}>
-              <Link href="https://github.com/saumyajn" target="_blank" underline="hover" color="text.primary">GitHub</Link>
-              <Link href="https://www.linkedin.com/in/saumya-jain06/" target="_blank" underline="hover" color="text.primary">LinkedIn</Link>
+            <Box sx={{ display: 'flex', gap: 2, justifyContent: 'center', alignItems: 'center' }}>
+              <Link href="https://github.com/saumyajn" target="_blank" rel="noopener noreferrer" underline="hover" color="text.primary">GitHub</Link>
+              <Link href="https://www.linkedin.com/in/saumya-jain06/" target="_blank" rel="noopener noreferrer" underline="hover" color="text.primary">LinkedIn</Link>
               <Link href="mailto:saumyajn1994@gmail.com" underline="hover" color="text.primary">Email</Link>
             </Box>
           </>

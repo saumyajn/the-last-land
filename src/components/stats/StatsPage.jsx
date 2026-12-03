@@ -1,12 +1,15 @@
-import React, { useCallback, useContext, useEffect, useState, lazy, Suspense } from "react";
-import { Alert, Container, Typography, Box, Paper, TextField, Stack, Skeleton } from "@mui/material";
+import React, { useCallback, useContext, useEffect, useMemo, useState, lazy, Suspense } from "react";
+import { Alert, Autocomplete, Box, Paper, TextField, Stack, Skeleton } from "@mui/material";
 import ImageUpload from "./ImageUpload";
+import PageHeader from "../PageHeader";
 import { usePermissionSnackbar } from "../Permissions";
 import { AuthContext } from "../../utils/authContext";
 import { updateDocument, deleteDocument } from "../../utils/dbActions";
 import { DEFAULT_STAT_WEIGHTS, DESIRED_STAT_KEYS } from "../../utils/appConstants";
 import { loadStatsAndWeights, readDocumentData } from "../../utils/firestoreReads";
 import { calculateStatOutputs, getPlayerMultiplier } from "../../utils/statCalculations";
+import { getNumber } from "../../utils/calcs";
+import { cleanPlayerName, findExistingPlayerName, getPlayerNameError } from "../../utils/playerNames";
 
 const RawText = lazy(() => import("./RawData"));
 const DataTable = lazy(() => import("./DataTable"));
@@ -39,6 +42,8 @@ const formatRawExtractedValues = (attributes, desiredKeys) =>
     .map((key) => `${key} = ${attributes[key]}`)
     .join("\n");
 
+const summarizeKeys = (keys) => `${keys.slice(0, 6).join(", ")}${keys.length > 6 ? ", ..." : ""}`;
+
 let statsBootstrapPromise = null;
 
 const loadStatsBootstrap = () => {
@@ -57,10 +62,24 @@ export default function StatsPage() {
   const [loading, setLoading] = useState(false);
   const [statsLoading, setStatsLoading] = useState(true);
   const [statsError, setStatsError] = useState("");
+  const [extractWarning, setExtractWarning] = useState("");
   const [dataTable, setDataTable] = useState({});
   const [name, setName] = useState("");
+  const [nameTouched, setNameTouched] = useState(false);
   const { showNoPermission } = usePermissionSnackbar();
   const [statWeights, setStatWeights] = useState(DEFAULT_STAT_WEIGHTS);
+
+  const playerNames = useMemo(() => Object.keys(dataTable).sort((a, b) => a.localeCompare(b)), [dataTable]);
+  const nameError = name.trim() ? getPlayerNameError(name) : "";
+  const existingName = findExistingPlayerName(name, playerNames);
+  const nameHelper = nameError
+    || (existingName && existingName !== cleanPlayerName(name)
+      ? `A player named "${existingName}" already exists. Pick it from the list to update that record.`
+      : existingName
+        ? "Existing player: the upload will update this record."
+        : cleanPlayerName(name)
+          ? "New player: a new record will be created."
+          : " ");
 
   useEffect(() => {
     let mounted = true;
@@ -103,7 +122,10 @@ export default function StatsPage() {
         delete updated[playerName];
         return updated;
       });
+    } else if (isAdmin) {
+      setStatsError(`Could not delete ${playerName}. Please try again.`);
     }
+    return success;
   };
 
   const handleUpdate = async (playerName, data, previousName) => {
@@ -125,12 +147,22 @@ export default function StatsPage() {
     }
   }, []);
 
+  // Returns true when the record was extracted and saved, so the uploader only
+  // clears the selected screenshots after a successful save.
   const extractText = async (extractedResults) => {
-    const playerName = name.trim();
-    if (!extractedResults || !extractedResults.length || !playerName) return;
+    const playerName = cleanPlayerName(name);
+    if (!extractedResults || !extractedResults.length || !playerName) return false;
+
+    const validationError = getPlayerNameError(playerName);
+    if (validationError) {
+      setNameTouched(true);
+      setStatsError(validationError);
+      return false;
+    }
 
     setLoading(true);
     setStatsError("");
+    setExtractWarning("");
 
     try {
       const failedExtraction = extractedResults.find((entry) => String(entry || "").startsWith("Error:"));
@@ -155,11 +187,17 @@ export default function StatsPage() {
         throw new Error("No recognizable stat labels were found. The saved player data was not changed.");
       }
 
+      // The extractor returns 0 for stats it couldn't read, and a 0 troop stat
+      // makes every damage output 0, so surface zeros for review.
+      const zeroKeys = DESIRED_STAT_KEYS.filter((key) => attributes[key] !== "NA" && getNumber(attributes[key]) === 0);
+      const warnings = [];
       if (missingKeys.length) {
-        setStatsError(
-          `Extracted ${extractedCount}/${DESIRED_STAT_KEYS.length} stat fields. Missing: ${missingKeys.slice(0, 6).join(", ")}${missingKeys.length > 6 ? "..." : ""}`,
-        );
+        warnings.push(`Extracted ${extractedCount}/${DESIRED_STAT_KEYS.length} stat fields. Missing: ${summarizeKeys(missingKeys)}`);
       }
+      if (zeroKeys.length) {
+        warnings.push(`${zeroKeys.length} field${zeroKeys.length === 1 ? "" : "s"} came back as 0 and may not have been read: ${summarizeKeys(zeroKeys)}. A 0 troop stat sets that player's damage to 0, so check these in the table below.`);
+      }
+      setExtractWarning(warnings.join(" "));
 
       setText(formatRawExtractedValues(attributes, DESIRED_STAT_KEYS));
 
@@ -172,13 +210,14 @@ export default function StatsPage() {
       const calculatedStats = calculateStatOutputs(attributes, statWeights);
       Object.assign(attributes, calculatedStats);
 
-      setDataTable((prev) => ({ ...prev, [playerName]: attributes }));
       if (!await handleUpdate(playerName, attributes)) {
         throw new Error(`Could not save stats for ${playerName}. Please retry the upload.`);
       }
+      return true;
     } catch (error) {
       console.error("Error extracting player stats:", error);
       setStatsError(error.message || "Could not extract player stats from the uploaded image.");
+      return false;
     } finally {
       setLoading(false);
     }
@@ -186,73 +225,90 @@ export default function StatsPage() {
 
   return (
     <Box>
-      <Container maxWidth="xl" sx={{ py: { xs: 2, md: 3 }, px: { xs: 0, sm: 2 } }}>
-        <Box
-          component={Paper}
-          elevation={0}
-          sx={{
-            p: { xs: 2, md: 3 },
-            mb: 3,
-            borderRadius: 2,
-            border: "1px solid rgba(15,23,42,0.08)",
-            boxShadow: "0 18px 45px rgba(15,23,42,0.06)",
-          }}
-        >
-          <Stack spacing={0.5} sx={{ mb: 2 }}>
-            <Typography variant="h4" sx={{ fontWeight: 900, color: "text.primary" }}>
-              Data Upload
-            </Typography>
-            <Typography variant="body2" color="text.secondary">
-              Extract player stat screenshots, review calculated fields, and update saved player records.
-            </Typography>
-          </Stack>
-          <TextField
-            label="Enter Name"
-            value={name}
-            onChange={(event) => setName(event.target.value)}
-            fullWidth
-            sx={{ mb: 2 }}
-          />
-          <ImageUpload
-            onUpload={handleImageUpload}
-            onExtract={extractText}
-            loading={loading || statsLoading}
-            name={name}
-          />
-        </Box>
-
-        {statsError && (
-          <Alert severity="warning" sx={{ mb: 2 }}>
-            {statsError}
-          </Alert>
-        )}
-
-        <Suspense fallback={<Stack spacing={1}>
-          <Skeleton variant="rectangular" height={40} />
-          <Skeleton variant="rectangular" height={40} />
-          <Skeleton variant="rectangular" height={40} />
-        </Stack>}>
-          {statsLoading && (
-            <Stack spacing={1} sx={{ mb: 3 }}>
-              <Skeleton variant="rectangular" height={36} />
-              <Skeleton variant="rectangular" height={36} />
-              <Skeleton variant="rectangular" height={36} />
-            </Stack>
-          )}
-          {Object.entries(dataTable).length > 0 && (
-            <DataTable
-              tableData={dataTable}
-              desiredKeys={DESIRED_STAT_KEYS}
-              onDelete={handleDelete}
-              onUpdate={handleUpdate}
-              isAdmin={isAdmin}
-              statWeights={statWeights}
-              setStatWeights={setStatWeights}
+      <Paper
+        elevation={0}
+        sx={{
+          p: { xs: 2, md: 3 },
+          mb: 3,
+          borderRadius: 2,
+          border: "1px solid rgba(15,23,42,0.08)",
+          boxShadow: "0 18px 45px rgba(15,23,42,0.06)",
+        }}
+      >
+        <PageHeader
+          title="Data Upload"
+          subtitle="Extract player stat screenshots, review calculated fields, and update saved player records."
+        />
+        <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", md: "minmax(240px, 1fr) 2fr" }, gap: 2, alignItems: "start" }}>
+        <Autocomplete
+          freeSolo
+          options={playerNames}
+          inputValue={name}
+          onInputChange={(_, value) => setName(value)}
+          onBlur={() => setNameTouched(true)}
+          loading={statsLoading}
+          renderInput={(params) => (
+            <TextField
+              {...params}
+              label="Enter Name"
+              error={Boolean(nameTouched && nameError)}
+              helperText={nameHelper.trim() ? nameHelper : undefined}
+              fullWidth
             />
           )}
-          <RawText text={text} />
-        </Suspense>
-      </Container>
+        />
+        <ImageUpload
+          onUpload={handleImageUpload}
+          onExtract={extractText}
+          loading={loading}
+          disabled={statsLoading || Boolean(nameError)}
+          disabledReason={statsLoading ? "Loading saved players..." : nameError}
+          name={name}
+        />
+        </Box>
+      </Paper>
+
+      {statsError && (
+        <Alert severity="error" sx={{ mb: 2 }} onClose={() => setStatsError("")}>
+          {statsError}
+        </Alert>
+      )}
+      {extractWarning && (
+        <Alert severity="warning" sx={{ mb: 2 }} onClose={() => setExtractWarning("")}>
+          {extractWarning}
+        </Alert>
+      )}
+
+      <Suspense fallback={<Stack spacing={1}>
+        <Skeleton variant="rectangular" height={40} />
+        <Skeleton variant="rectangular" height={40} />
+        <Skeleton variant="rectangular" height={40} />
+      </Stack>}>
+        {statsLoading && (
+          <Stack spacing={1} sx={{ mb: 3 }}>
+            <Skeleton variant="rectangular" height={36} />
+            <Skeleton variant="rectangular" height={36} />
+            <Skeleton variant="rectangular" height={36} />
+          </Stack>
+        )}
+        {!statsLoading && Object.keys(dataTable).length === 0 && !statsError && (
+          <Alert severity="info" sx={{ mb: 2 }}>
+            No saved players yet. Enter a name and upload a stat screenshot to create the first record.
+          </Alert>
+        )}
+        {Object.entries(dataTable).length > 0 && (
+          <DataTable
+            tableData={dataTable}
+            desiredKeys={DESIRED_STAT_KEYS}
+            onDelete={handleDelete}
+            onUpdate={handleUpdate}
+            isAdmin={isAdmin}
+            statWeights={statWeights}
+            setStatWeights={setStatWeights}
+          />
+        )}
+        <RawText text={text} />
+      </Suspense>
     </Box>
   );
 }

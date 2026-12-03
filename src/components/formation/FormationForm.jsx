@@ -1,14 +1,27 @@
 import { useEffect, useState } from "react";
-import { Paper, Grid, TextField, Button, Stack, Divider, Box, Typography, Alert } from "@mui/material";
+import { Grid, TextField, Button, Stack, Box, Typography, Alert, InputAdornment, CircularProgress } from "@mui/material";
 import { doc, setDoc, getDoc } from "firebase/firestore";
 import { db } from "../../utils/firebase";
 
 import { usePermissionSnackbar } from "../Permissions";
 
+const troopRows = [
+  { title: "Archers", fields: [["at10", "T10 Archers"], ["at9", "T9 Archers"], ["at8", "T8 Archers"], ["at7", "T7 Archers"]] },
+  { title: "Cavalry", fields: [["ct10", "T10 Cavalry"], ["ct9", "T9 Cavalry"], ["ct8", "T8 Cavalry"], ["ct7", "T7 Cavalry"]] },
+  { title: "Siege", fields: [["st10", "T10 Siege"], ["st9", "T9 Siege"], ["st8", "T8 Siege"], ["st7", "T7 Siege"]] },
+];
+
+const percentInputProps = { inputMode: "decimal" };
+// Keep labels above the field so they never collide with the "%" suffix or placeholder.
+const shrinkLabel = { shrink: true };
+const percentAdornment = { endAdornment: <InputAdornment position="end">%</InputAdornment> };
+
 export default function FormationForm({ label, formState, setFormState, isAdmin, onSaved }) {
   const docName = (label.toLowerCase().includes("throne") ? "throne_formation" : "tower_formation")
   const [saveError, setSaveError] = useState("");
-
+  const [saveSuccess, setSaveSuccess] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [loadError, setLoadError] = useState("");
 
   const { showNoPermission } = usePermissionSnackbar();
   useEffect(() => {
@@ -21,10 +34,14 @@ export default function FormationForm({ label, formState, setFormState, isAdmin,
         }
       } catch (error) {
         console.error("Error fetching formation data:", error);
+        setLoadError("Saved formation settings could not be loaded. Saving now would overwrite them with the values shown.");
       }
     };
     fetchData();
   }, [docName, setFormState]);
+
+  const calcDamage = (tot, gua) =>
+    String((Number(tot) || 0) - (Number(gua) || 0));
 
   const handleSave = async () => {
     try {
@@ -33,6 +50,8 @@ export default function FormationForm({ label, formState, setFormState, isAdmin,
         return;
       }
       setSaveError("");
+      setSaveSuccess("");
+      setSaving(true);
       const payload = {
         ...formState,
         damage_troops: calcDamage(formState.total, formState.guards),
@@ -40,20 +59,21 @@ export default function FormationForm({ label, formState, setFormState, isAdmin,
       await setDoc(doc(db, "settings", docName), payload);
       setFormState(payload);
       onSaved?.(payload);
+      setSaveSuccess("Formation saved. The table below was recalculated.");
       if (process.env.NODE_ENV === "development") {
         console.log("Saved", docName);
       }
     } catch (error) {
       console.error("Error saving formation:", error);
       setSaveError("Formation settings could not be saved. Please try again.");
+    } finally {
+      setSaving(false);
     }
   };
 
-  const calcDamage = (tot, gua) =>
-    String((Number(tot) || 0) - (Number(gua) || 0));
-
   const handleChange = key => e => {
     const val = e.target.value;
+    setSaveSuccess("");
     setFormState(prev => {
       const next = { ...prev, [key]: val };
       if (key === "total" || key === "guards") {
@@ -69,16 +89,11 @@ export default function FormationForm({ label, formState, setFormState, isAdmin,
   const siegePercentTotal = getPercentValue("st10") + getPercentValue("st9") + getPercentValue("st8") + getPercentValue("st7");
   const formationPercentTotal = archerPercentTotal + cavalryPercentTotal + siegePercentTotal;
   const isFormationTotalValid = Math.abs(formationPercentTotal - 100) < 0.001;
+  const guardsExceedTotal = (Number(formState.guards) || 0) > (Number(formState.total) || 0);
 
   return (
-    <Paper elevation={0} sx={{
-      p: { xs: 1.5, md: 2 },
-      mb: 3,
-      borderRadius: 2,
-      backgroundColor: "#f8fafc",
-      border: "1px solid rgba(15,23,42,0.08)",
-    }}
-    >
+    <Box sx={{ mb: 2 }}>
+      {loadError && <Alert severity="warning" sx={{ mb: 2 }}>{loadError}</Alert>}
 
       <Grid container spacing={2}>
         <Grid size={{ xs: 12, sm: 4 }}>
@@ -86,6 +101,9 @@ export default function FormationForm({ label, formState, setFormState, isAdmin,
             label="Total Troops"
             value={formState.total}
             onChange={handleChange("total")}
+            inputProps={{ inputMode: "numeric" }}
+            InputLabelProps={shrinkLabel}
+            placeholder="0"
             fullWidth
           />
         </Grid>
@@ -94,6 +112,11 @@ export default function FormationForm({ label, formState, setFormState, isAdmin,
             label="Guards"
             value={formState.guards}
             onChange={handleChange("guards")}
+            inputProps={{ inputMode: "numeric" }}
+            InputLabelProps={shrinkLabel}
+            placeholder="0"
+            error={guardsExceedTotal}
+            helperText={guardsExceedTotal ? "Guards is larger than Total Troops." : undefined}
             fullWidth
           />
         </Grid>
@@ -103,98 +126,38 @@ export default function FormationForm({ label, formState, setFormState, isAdmin,
             value={formState.damage_troops}
             inputProps={{ readOnly: true }}
             onFocus={(e) => e.target.select()}
-
-          />
-        </Grid>
-
-
-      </Grid>
-      <Divider sx={{ my: 2 }} />
-      <Grid container spacing={2}>
-        <Grid size={{ xs: 6, sm: 3 }}>
-          <TextField
-            label="T10 Archers"
-            value={formState.at10}
-            onChange={(e) => setFormState({ ...formState, at10: e.target.value })}
-            fullWidth
-          />
-        </Grid>
-        <Grid size={{ xs: 6, sm: 3 }}>
-          <TextField
-            label="T9 Archers"
-            value={formState.at9}
-            onChange={(e) => setFormState({ ...formState, at9: e.target.value })}
-            fullWidth
-          />
-        </Grid>
-        <Grid size={{ xs: 6, sm: 3 }}>
-          <TextField
-            label="T8 Archers"
-            value={formState.at8}
-            onChange={(e) => setFormState({ ...formState, at8: e.target.value })}
-            fullWidth
-          />
-        </Grid>
-        <Grid size={{ xs: 6, sm: 3 }}>
-          <TextField
-            label="T7 Archers"
-            value={formState.at7}
-            onChange={(e) => setFormState({ ...formState, at7: e.target.value })}
-            fullWidth
-          />
-        </Grid>
-
-      </Grid>
-      <Divider sx={{ my: 2 }} />
-      <Grid container spacing={2}>
-        <Grid size={{ xs: 6, sm: 3 }}>
-          <TextField
-            label="T10 Cavalry"
-            value={formState.ct10}
-            onChange={(e) => setFormState({ ...formState, ct10: e.target.value })}
-            fullWidth
-          />
-        </Grid>
-        <Grid size={{ xs: 6, sm: 3 }}>
-          <TextField
-            label="T9 Cavalry"
-            value={formState.ct9}
-            onChange={(e) => setFormState({ ...formState, ct9: e.target.value })}
-            fullWidth
-          />
-        </Grid>
-        <Grid size={{ xs: 6, sm: 3 }}>
-          <TextField
-            label="T8 Cavalry"
-            value={formState.ct8}
-            onChange={(e) => setFormState({ ...formState, ct8: e.target.value })}
-            fullWidth
-          />
-        </Grid>
-        <Grid size={{ xs: 6, sm: 3 }}>
-          <TextField
-            label="T7 Cavalry"
-            value={formState.ct7}
-            onChange={(e) => setFormState({ ...formState, ct7: e.target.value })}
+            InputLabelProps={shrinkLabel}
+            sx={{ "& .MuiOutlinedInput-root": { backgroundColor: "#f1f5f9" } }}
+            title="Total Troops minus Guards"
             fullWidth
           />
         </Grid>
       </Grid>
-      <Divider sx={{ my: 2 }} />
-      <Grid container spacing={2}>
-        <Grid size={{ xs: 6, sm: 3 }}>
-          <TextField label="T10 Siege" value={formState.st10 ?? ""} onChange={handleChange("st10")} fullWidth />
-        </Grid>
-        <Grid size={{ xs: 6, sm: 3 }}>
-          <TextField label="T9 Siege" value={formState.st9 ?? ""} onChange={handleChange("st9")} fullWidth />
-        </Grid>
-        <Grid size={{ xs: 6, sm: 3 }}>
-          <TextField label="T8 Siege" value={formState.st8 ?? ""} onChange={handleChange("st8")} fullWidth />
-        </Grid>
-        <Grid size={{ xs: 6, sm: 3 }}>
-          <TextField label="T7 Siege" value={formState.st7 ?? ""} onChange={handleChange("st7")} fullWidth />
-        </Grid>
-      </Grid>
+
+      {troopRows.map(({ title, fields }) => (
+        <Box key={title}>
+          <Typography variant="overline" sx={{ display: "block", fontWeight: 800, color: "text.secondary", mt: 2.5, mb: 1, lineHeight: 1.5 }}>
+            {title} · % of damage troops
+          </Typography>
+          <Grid container spacing={2}>
+            {fields.map(([key, fieldLabel]) => (
+              <Grid size={{ xs: 6, sm: 3 }} key={key}>
+                <TextField
+                  label={fieldLabel}
+                  value={formState[key] ?? ""}
+                  onChange={handleChange(key)}
+                  inputProps={percentInputProps}
+                  InputProps={percentAdornment}
+                  InputLabelProps={shrinkLabel}
+                  placeholder="0"
+                  fullWidth
+                />
+              </Grid>
+            ))}
+          </Grid>
+        </Box>
+      ))}
+
       <Box
         sx={{
           mt: 2,
@@ -218,11 +181,25 @@ export default function FormationForm({ label, formState, setFormState, isAdmin,
             Archers {archerPercentTotal.toFixed(1)}% | Cavalry {cavalryPercentTotal.toFixed(1)}% | Siege {siegePercentTotal.toFixed(1)}%
           </Typography>
         </Stack>
+        {!isFormationTotalValid && (
+          <Typography variant="caption" sx={{ display: "block", mt: 0.5, color: "error.dark", fontWeight: 700 }}>
+            Percentages should add up to 100%. You can still save, but troop splits won't match Damage Troops.
+          </Typography>
+        )}
       </Box>
       <Stack direction="row" justifyContent="flex-end" mt={2}>
-        <Button variant="contained" size="small" onClick={handleSave}>Save</Button>
+        <Button
+          variant="contained"
+          size="small"
+          onClick={handleSave}
+          disabled={saving}
+          startIcon={saving ? <CircularProgress size={14} color="inherit" /> : null}
+        >
+          Save
+        </Button>
       </Stack>
       {saveError && <Alert severity="error" sx={{ mt: 1 }}>{saveError}</Alert>}
-    </Paper>
+      {saveSuccess && <Alert severity="success" sx={{ mt: 1 }} onClose={() => setSaveSuccess("")}>{saveSuccess}</Alert>}
+    </Box>
   );
 }

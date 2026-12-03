@@ -37,3 +37,31 @@ export const getColorByThreshold = (value, thresholds = []) => {
     return "inherit";
   };
   
+
+const parseColorToRgb = (color) => {
+    if (typeof color !== "string") return null;
+    const value = color.trim();
+    const hex = value.match(/^#([0-9a-f]{3}|[0-9a-f]{6})$/i);
+    if (hex) {
+        const digits = hex[1].length === 3 ? hex[1].split("").map((d) => d + d).join("") : hex[1];
+        return [0, 2, 4].map((i) => parseInt(digits.slice(i, i + 2), 16));
+    }
+    const rgb = value.match(/^rgba?\(\s*(\d+)[\s,]+(\d+)[\s,]+(\d+)/i);
+    if (rgb) return [Number(rgb[1]), Number(rgb[2]), Number(rgb[3])];
+    return null;
+};
+
+/**
+ * Picks dark or light text so numbers stay readable on any threshold color.
+ * Display-only helper; returns "inherit" for colors it can't parse.
+ */
+export const getReadableTextColor = (backgroundColor) => {
+    const rgb = parseColorToRgb(backgroundColor);
+    if (!rgb) return "inherit";
+    const [r, g, b] = rgb.map((channel) => {
+        const c = channel / 255;
+        return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+    });
+    const luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    return luminance > 0.4 ? "#0f172a" : "#ffffff";
+};

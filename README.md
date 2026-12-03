@@ -26,6 +26,19 @@ Protected files include:
 - `src/components/analytics/AnalyticsSummary.jsx`
 - `src/components/stats/DataTable.jsx`
 
+## Editing and Saving Behavior
+
+These UI rules change *when* data is written, never *what* is calculated or saved:
+
+- **Stats table and report cells** save when the cell loses focus (or on Enter), not on every keystroke. Rows still being edited are saved if you leave the page.
+- **Atlantis selects and multipliers** save immediately on change/commit.
+- **Formation rows and guard-kill multipliers** save after a 0.5 s pause in typing (flushed on page exit).
+- **Settings (weights and thresholds)** are saved together with the full player recalculation when **Done** is pressed. Cancel, Esc, or clicking outside discards unsaved changes.
+- **Deletes** (players and reports) require confirmation.
+- **Renames** are validated: names can't contain `/` and can't collide with an existing player.
+- Collapsed sections (report cards, formation groups, charts, Gemini import) are only rendered when opened, which keeps large pages fast.
+- The Sheets export uses a `no-cors` request, so the app can only confirm the data was *sent*; check the sheet to confirm it was written.
+
 ## Architecture
 
 ```mermaid

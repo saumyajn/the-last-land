@@ -1,18 +1,20 @@
 import React, { useContext, useState, useEffect } from "react";
 import {
-  Box, Typography, Stack, Grid, Paper, Accordion,
-  AccordionSummary, AccordionDetails, Divider, IconButton, Tooltip, CircularProgress
+  Alert, Box, Typography, Stack, Paper, Accordion, Snackbar,
+  AccordionSummary, AccordionDetails, Divider, IconButton, Tooltip, Skeleton
 } from "@mui/material";
 import { alpha } from "@mui/material/styles";
 import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import ContentCopyIcon from "@mui/icons-material/ContentCopy";
 import FormationForm from "./FormationForm";
 import FormationTable from "./FormationTable";
+import PageHeader from "../PageHeader";
 import { AuthContext } from "../../utils/authContext";
 
 import { db } from "../../utils/firebase";
 import { collection, getDocs, doc, getDoc } from "firebase/firestore";
 import { getRenderableThresholdColor, normalizeThresholds } from "../../utils/colorUtils";
+import { getThresholdGroupLabel } from "../../utils/thresholdLabels";
 
 export default function FormationPage() {
   const { isAdmin } = useContext(AuthContext);
@@ -23,6 +25,9 @@ export default function FormationPage() {
   const [groupedAverageData, setGroupedAverageData] = useState({});
   const [thresholds, setThresholds] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [noThresholds, setNoThresholds] = useState(false);
+  const [loadError, setLoadError] = useState("");
+  const [copyStatus, setCopyStatus] = useState(null);
 
   const [form1, setForm1] = useState({ total: "", guards: "", damage_troops: "", at10: "", at9: "", at8: "", at7: "", ct10: "", ct9: "", ct8: "", ct7: "", st10: "", st9: "", st8: "", st7: "" });
   const [form2, setForm2] = useState({ total: "", guards: "", damage_troops: "", at10: "", at9: "", at8: "", at7: "", ct10: "", ct9: "", ct8: "", ct7: "", st10: "", st9: "", st8: "", st7: "" });
@@ -32,13 +37,18 @@ export default function FormationPage() {
   useEffect(() => {
     const fetchThresholdsAndData = async () => {
       setLoading(true);
+      setLoadError("");
       try {
         const thresholdsRef = doc(db, "settings", "thresholds");
         const thresholdsSnap = await getDoc(thresholdsRef);
-        if (!thresholdsSnap.exists()) return;
+        if (!thresholdsSnap.exists()) {
+          setNoThresholds(true);
+          return;
+        }
 
         const tData = normalizeThresholds(thresholdsSnap.data().thresholds);
         setThresholds(tData);
+        setNoThresholds(tData.length === 0);
 
         const colorNames = {};
         tData.forEach(th => colorNames[th.color] = th.name);
@@ -108,6 +118,7 @@ export default function FormationPage() {
         setGroupedAverageData(newGroupedAverageData);
       } catch (error) {
         console.error("Error fetching data:", error);
+        setLoadError("Damage groups could not be loaded. Reload the page to try again.");
       } finally {
         setLoading(false);
       }
@@ -119,10 +130,18 @@ export default function FormationPage() {
   const colorSortOrder = thresholds?.map(t => t.color) || [];
   const getSortedGroups = (data) => Object.keys(data).sort((a, b) => colorSortOrder.indexOf(b) - colorSortOrder.indexOf(a));
 
+  // Named thresholds keep their name; unnamed ones show "Tier N" instead of a hex code.
+  const getGroupTitle = (meta, color) => meta[0]?.colorName || getThresholdGroupLabel(color, thresholds);
+
   const handleCopy = (players, color) => {
-    const groupName = players[0]?.colorName || color;
+    const groupName = getGroupTitle(players, color);
     const text = players.slice(1).map(p => ` ${p.name || p}`).join(", ");
-    navigator.clipboard.writeText(`${groupName}- ${text}`);
+    navigator.clipboard.writeText(`${groupName}- ${text}`)
+      .then(() => setCopyStatus({ severity: "success", text: `${groupName} names copied.` }))
+      .catch((error) => {
+        console.error("Copy failed:", error);
+        setCopyStatus({ severity: "error", text: "Could not copy. Your browser blocked clipboard access." });
+      });
   };
 
   const sectionStyles = {
@@ -134,22 +153,15 @@ export default function FormationPage() {
     boxShadow: "0 18px 45px rgba(15,23,42,0.06)",
   };
 
-  const paperStyles = {
-    p: { xs: 1.5, md: 2 },
-    borderRadius: 2,
-    backgroundColor: "background.paper",
-    border: "1px solid rgba(15,23,42,0.08)",
-  };
-
-  const titleStyles = { mb: 2, fontWeight: 800, color: "text.primary" };
-
   const renderGroupAccordion = (label, data) => {
     if (!data || Object.keys(data).length === 0) return null;
 
     const groups = getSortedGroups(data);
+    const playerCount = groups.reduce((sum, color) => sum + Math.max(0, (data[color]?.length || 1) - 1), 0);
     return (
       <Accordion
         disableGutters
+        slotProps={{ transition: { unmountOnExit: true } }}
         sx={{
           mb: 2,
           borderRadius: 2,
@@ -160,34 +172,39 @@ export default function FormationPage() {
         }}
       >
         <AccordionSummary expandIcon={<ExpandMoreIcon />} sx={{ bgcolor: "background.paper" }}>
-          <Typography variant="h6" sx={{ fontWeight: 800, color: "text.primary" }}>{label}</Typography>
+          <Box sx={{ display: "flex", alignItems: "baseline", gap: 1, flexWrap: "wrap" }}>
+            <Typography variant="h6" sx={{ fontWeight: 800, color: "text.primary" }}>{label}</Typography>
+            <Typography variant="caption" color="text.secondary">{playerCount} players</Typography>
+          </Box>
         </AccordionSummary>
         <AccordionDetails>
           {groups.map((color) => {
             const meta = data[color];
-            const colorName = meta[0]?.colorName || color;
+            if (!meta || meta.length <= 1) return null;
+
+            const colorName = getGroupTitle(meta, color);
             const avgDamage = Math.round(meta[0]?.avgDamage || 0);
             const displayColor = getRenderableThresholdColor(color);
 
-            if (!meta || meta.length <= 1) return null;
-
             return (
-              <Paper key={color} elevation={0} sx={{ mb: 1.5, borderLeft: `6px solid ${displayColor}`, p: 1.5, bgcolor: alpha(displayColor, 0.50), borderRadius: 2, border: "1px solid rgba(15,23,42,0.06)" }}>
-                <Typography variant="subtitle2" sx={{ ml: 0.5, fontWeight: 800 }}>
-                  {colorName.toUpperCase()} - Avg Damage: {avgDamage}
-                </Typography>
-                <Divider sx={{ my: 0.5 }} />
-                <Stack direction="row" spacing={1} sx={{ flexWrap: "wrap", gap: 1 }}>
-                  {meta.slice(1).map((player, idx) => (
-                    <Box key={idx} sx={{ backgroundColor: "rgba(255,255,255,0.78)", px: 1.25, py: 0.5, borderRadius: 1, fontSize: 14, color: "text.primary", fontWeight: 700, border: "1px solid rgba(15,23,42,0.08)" }}>
-                      {player.name || player}
-                    </Box>
-                  ))}
+              <Paper key={color} elevation={0} sx={{ mb: 1.5, p: 1.5, bgcolor: alpha(displayColor, 0.35), borderRadius: 2, border: "1px solid rgba(15,23,42,0.06)", borderLeft: `6px solid ${displayColor}` }}>
+                <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 1 }}>
+                  <Typography variant="subtitle2" sx={{ ml: 0.5, fontWeight: 800 }}>
+                    {colorName.toUpperCase()} - Avg Damage: {avgDamage}
+                  </Typography>
                   <Tooltip title="Copy names">
-                    <IconButton size="small" onClick={() => handleCopy(meta, color)}>
+                    <IconButton size="small" onClick={() => handleCopy(meta, color)} aria-label={`Copy ${colorName} names`}>
                       <ContentCopyIcon fontSize="small" />
                     </IconButton>
                   </Tooltip>
+                </Box>
+                <Divider sx={{ my: 0.5 }} />
+                <Stack direction="row" sx={{ flexWrap: "wrap", gap: 1 }}>
+                  {meta.slice(1).map((player) => (
+                    <Box key={player.name || String(player)} sx={{ backgroundColor: "rgba(255,255,255,0.85)", px: 1.25, py: 0.5, borderRadius: 1, fontSize: 14, color: "text.primary", fontWeight: 700, border: "1px solid rgba(15,23,42,0.08)" }}>
+                      {player.name || player}
+                    </Box>
+                  ))}
                 </Stack>
               </Paper>
             );
@@ -197,53 +214,62 @@ export default function FormationPage() {
     );
   };
 
-  if (loading) return <Box sx={{ display: 'flex', justifyContent: 'center', mt: 10 }}><CircularProgress /></Box>;
+  if (loading) {
+    return (
+      <Stack spacing={1.5}>
+        <Skeleton variant="rectangular" height={64} sx={{ borderRadius: 2 }} />
+        <Skeleton variant="rectangular" height={64} sx={{ borderRadius: 2 }} />
+        <Skeleton variant="rectangular" height={320} sx={{ borderRadius: 2 }} />
+      </Stack>
+    );
+  }
 
   return (
-    <Box sx={{ mt: 3 }}>
+    <Box>
+      <PageHeader
+        title="Formations"
+        subtitle="Players grouped by damage threshold, plus editable tower and throne troop distributions."
+      />
+
+      {loadError && <Alert severity="error" sx={{ mb: 2 }}>{loadError}</Alert>}
+      {noThresholds && !loadError && (
+        <Alert severity="info" sx={{ mb: 2 }}>
+          No damage thresholds are set up yet, so players can't be grouped. Add thresholds in Data Upload → Configuration Settings.
+        </Alert>
+      )}
+
       {renderGroupAccordion("Final Archer Damage", groupedData)}
       {renderGroupAccordion("Final Cavalry Damage", groupedCavalryData)}
       {renderGroupAccordion("Final Siege Damage", groupedSiegeData)}
       {renderGroupAccordion("Average Damage", groupedAverageData)}
 
-      <Divider sx={{ mb: 3 }} />
-
-      <Box sx={sectionStyles}>
+      <Box sx={{ ...sectionStyles, mt: 3 }}>
         <Typography variant="h5" sx={{ fontWeight: 900, mb: 0.5, color: "text.primary" }}>
-          TOWER FORMATION
+          Tower Formation
         </Typography>
         <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
           Editable tower troop distribution with saved formation values.
         </Typography>
-        <Grid container spacing={2}>
-          <Grid size={12}>
-            <Paper elevation={0} sx={paperStyles}>
-              <Typography variant="h6" sx={titleStyles}>Formation</Typography>
-              <FormationForm label="Tower Formation" formState={form1} setFormState={setForm1} isAdmin={isAdmin} onSaved={() => setTowerFormationRefresh((value) => value + 1)} />
-              <FormationTable label="tower_formation" groupedData={groupedAverageData} isAdmin={isAdmin} recalculateToken={towerFormationRefresh} />
-            </Paper>
-          </Grid>
-        </Grid>
+        <FormationForm label="Tower Formation" formState={form1} setFormState={setForm1} isAdmin={isAdmin} onSaved={() => setTowerFormationRefresh((value) => value + 1)} />
+        <FormationTable label="tower_formation" groupedData={groupedAverageData} isAdmin={isAdmin} recalculateToken={towerFormationRefresh} />
       </Box>
 
       <Box sx={sectionStyles}>
         <Typography variant="h5" sx={{ fontWeight: 900, mb: 0.5, color: "text.primary" }}>
-          THRONE FORMATION
+          Throne Formation
         </Typography>
         <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
           Editable throne troop distribution with the same saved calculation workflow.
         </Typography>
-        <Grid container spacing={2}>
-          <Grid size={12}>
-            <Paper elevation={0} sx={paperStyles}>
-              <Typography variant="h6" sx={titleStyles}>Formation</Typography>
-              <FormationForm label="Throne Formation" formState={form2} setFormState={setForm2} isAdmin={isAdmin} onSaved={() => setThroneFormationRefresh((value) => value + 1)} />
-              <FormationTable label="throne_formation" groupedData={groupedAverageData} isAdmin={isAdmin} recalculateToken={throneFormationRefresh} />
-            </Paper>
-          </Grid>
-        </Grid>
+        <FormationForm label="Throne Formation" formState={form2} setFormState={setForm2} isAdmin={isAdmin} onSaved={() => setThroneFormationRefresh((value) => value + 1)} />
+        <FormationTable label="throne_formation" groupedData={groupedAverageData} isAdmin={isAdmin} recalculateToken={throneFormationRefresh} />
       </Box>
+
+      <Snackbar open={Boolean(copyStatus)} autoHideDuration={2500} onClose={() => setCopyStatus(null)} anchorOrigin={{ vertical: "bottom", horizontal: "center" }}>
+        <Alert severity={copyStatus?.severity || "success"} variant="filled" onClose={() => setCopyStatus(null)}>
+          {copyStatus?.text}
+        </Alert>
+      </Snackbar>
     </Box>
   );
 }
-

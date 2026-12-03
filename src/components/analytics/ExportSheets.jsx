@@ -34,30 +34,32 @@ export default function ExportToGoogleSheet() {
         body: JSON.stringify(payload)
       });
 
-      setStatus({ type: 'success', msg: "Export complete! New report sheet created." });
+      // "no-cors" requests return an opaque response, so the browser can't tell whether
+      // the Apps Script succeeded. Only claim what we know: the data was sent.
+      setStatus({ type: 'info', msg: "Export sent to Google Sheets. Open the sheet to confirm the new report tab was created." });
     } catch (err) {
       console.error("Export Error:", err);
-      setStatus({ type: 'error', msg: "Export failed. Check console for details." });
+      setStatus({ type: 'error', msg: "Export could not be sent. Check your connection and try again." });
     } finally {
       setExporting(false);
     }
   };
 
   return (
-    <Box sx={{ mt: 1 }}>
+    <Box sx={{ display: "flex", flexDirection: "column", alignItems: { xs: "stretch", sm: "flex-end" }, maxWidth: 420 }}>
       <Button
-        variant="contained"
-        color="success"
+        variant="outlined"
+        color="secondary"
         size="small"
         startIcon={exporting ? <CircularProgress size={16} color="inherit" /> : <CloudUploadIcon />}
         onClick={handleExport}
         disabled={exporting}
-        sx={{ textTransform: 'none', fontWeight: 'bold' }}
+        sx={{ textTransform: 'none', fontWeight: 700, whiteSpace: 'nowrap', backgroundColor: '#fff' }}
       >
-        {exporting ? "Processing..." : "Export Full Report to Sheets"}
+        {exporting ? "Exporting..." : "Export to Sheets"}
       </Button>
       {status && (
-        <Alert severity={status.type} sx={{ mt: 1, py: 0 }}>
+        <Alert severity={status.type} onClose={() => setStatus(null)} sx={{ mt: 1, py: 0 }}>
           {status.msg}
         </Alert>
       )}
