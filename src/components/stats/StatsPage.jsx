@@ -5,8 +5,8 @@ import { usePermissionSnackbar } from "../Permissions";
 import { AuthContext } from "../../utils/authContext";
 import { updateDocument, deleteDocument } from "../../utils/dbActions";
 import { DEFAULT_STAT_WEIGHTS, DESIRED_STAT_KEYS } from "../../utils/appConstants";
-import { loadStatsAndWeights } from "../../utils/firestoreReads";
-import { calculateStatOutputs } from "../../utils/statCalculations";
+import { loadStatsAndWeights, readDocumentData } from "../../utils/firestoreReads";
+import { calculateStatOutputs, getPlayerMultiplier } from "../../utils/statCalculations";
 
 const RawText = lazy(() => import("./RawData"));
 const DataTable = lazy(() => import("./DataTable"));
@@ -106,8 +106,16 @@ export default function StatsPage() {
     }
   };
 
-  const handleUpdate = async (playerName, data) => {
-    await updateDocument("stats", playerName, data, isAdmin, showNoPermission);
+  const handleUpdate = async (playerName, data, previousName) => {
+    setDataTable((prev) => {
+      const next = { ...prev, [playerName]: data };
+      if (previousName) delete next[previousName];
+      return next;
+    });
+    const saved = await updateDocument("stats", playerName, data, isAdmin, showNoPermission);
+    if (!saved) setStatsError(`Could not save stats for ${playerName}. The displayed edit is not saved; retry it.`);
+    else setStatsError((current) => current.startsWith("Could not save stats for") ? "" : current);
+    return saved;
   };
 
   const handleImageUpload = useCallback((event) => {
@@ -158,12 +166,16 @@ export default function StatsPage() {
       attributes["Archer Atlantis"] = "0";
       attributes["Cavalry Atlantis"] = "0";
       attributes["Siege Atlantis"] = "0";
+      const existingPlayer = dataTable[playerName] ?? await readDocumentData("stats", playerName);
+      attributes.Multiplier = getPlayerMultiplier(existingPlayer);
 
       const calculatedStats = calculateStatOutputs(attributes, statWeights);
       Object.assign(attributes, calculatedStats);
 
       setDataTable((prev) => ({ ...prev, [playerName]: attributes }));
-      await handleUpdate(playerName, attributes);
+      if (!await handleUpdate(playerName, attributes)) {
+        throw new Error(`Could not save stats for ${playerName}. Please retry the upload.`);
+      }
     } catch (error) {
       console.error("Error extracting player stats:", error);
       setStatsError(error.message || "Could not extract player stats from the uploaded image.");
@@ -204,7 +216,7 @@ export default function StatsPage() {
           <ImageUpload
             onUpload={handleImageUpload}
             onExtract={extractText}
-            loading={loading}
+            loading={loading || statsLoading}
             name={name}
           />
         </Box>

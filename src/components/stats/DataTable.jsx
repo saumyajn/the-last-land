@@ -16,7 +16,7 @@ import { getNumber, buildCopyableTable, removePercentage } from "../../utils/cal
 import { db } from '../../utils/firebase';
 import { usePermissionSnackbar } from "../Permissions";
 import { getColorByThreshold, normalizeThresholds } from "../../utils/colorUtils";
-import { calculateStatOutputs } from "../../utils/statCalculations";
+import { calculateStatOutputs, getPlayerMultiplier } from "../../utils/statCalculations";
 import { STAT_WEIGHT_KEYS, normalizeStatWeights } from "../../utils/appConstants";
 import DamageCharts from "./DamageCharts";
 
@@ -30,6 +30,7 @@ const columnGroups = [
 
 const extraColumns = [
     { label: 'Lethal Hit Rate', key: 'Lethal Hit Rate' },
+    { label: "Multiplier", key: "Multiplier" },
     { label: "Archer Atlantis", key: "Archer Atlantis" },
     { label: "Cavalry Atlantis", key: "Cavalry Atlantis" },
     { label: "Siege Atlantis", key: "Siege Atlantis" },
@@ -72,6 +73,9 @@ export default function DataTable({ tableData = {}, desiredKeys = [], onDelete, 
     const [cavalryOptions, setCavalryOptions] = useState([]);
     const [siegeOptions, setSiegeOptions] = useState([]);
     const [copySnackbarOpen, setCopySnackbarOpen] = useState(false);
+    const [multiplierDrafts, setMultiplierDrafts] = useState({});
+    const [multiplierError, setMultiplierError] = useState("");
+    const [settingsError, setSettingsError] = useState("");
     const [sortConfig, setSortConfig] = useState({ key: "name", direction: "asc" });
 
     const [settingsOpen, setSettingsOpen] = useState(false);
@@ -130,7 +134,7 @@ export default function DataTable({ tableData = {}, desiredKeys = [], onDelete, 
 
     const handleEdit = useCallback((name, field, value) => {
         if (!isAdmin) return showNoPermission();
-        const updatedPlayer = { ...localData[name], [field]: value };
+        const updatedPlayer = { ...localData[name], Multiplier: getPlayerMultiplier(localData[name]), [field]: value };
 
         // `calculateAll` now returns the calculated Average Damage too!
         const calculated = calculateAll(updatedPlayer, statWeights);
@@ -147,6 +151,20 @@ export default function DataTable({ tableData = {}, desiredKeys = [], onDelete, 
         onUpdate(name, updatedData);
     }, [isAdmin, localData, calculateAll, onUpdate, showNoPermission, statWeights]);
 
+    const handleMultiplierCommit = (name, rawValue) => {
+        setMultiplierDrafts(prev => {
+            const next = { ...prev };
+            delete next[name];
+            return next;
+        });
+        const value = rawValue.trim() === "" ? 1 : Number(rawValue);
+        if (!Number.isFinite(value) || value < 0) {
+            setMultiplierError("Multiplier must be a number of 0 or greater.");
+            return;
+        }
+        if (value !== getPlayerMultiplier(localData[name])) handleEdit(name, "Multiplier", value);
+    };
+
     const handleThresholdChange = (index, field, value) => {
         if (!isAdmin) return showNoPermission();
 
@@ -162,6 +180,7 @@ export default function DataTable({ tableData = {}, desiredKeys = [], onDelete, 
     const handleCloseSettings = async () => {
         setSettingsOpen(false); // Close the modal
         if (!isAdmin) return;
+        setSettingsError("");
 
         try {
             // A. Save the new weights to Firestore
@@ -177,6 +196,7 @@ export default function DataTable({ tableData = {}, desiredKeys = [], onDelete, 
                 const calculated = calculateAll(playerData, statWeights);
                 const fullUpdatedPlayer = {
                     ...playerData,
+                    Multiplier: getPlayerMultiplier(playerData),
                     ...calculated
                 };
 
@@ -185,13 +205,17 @@ export default function DataTable({ tableData = {}, desiredKeys = [], onDelete, 
             });
 
             // Wait for all 30 players to finish saving
-            await Promise.all(promises);
+            const results = await Promise.all(promises);
+            if (results.some(result => result === false)) {
+                throw new Error("Some player records could not be saved.");
+            }
             if (process.env.NODE_ENV === "development") {
                 console.log("All settings and player stats updated perfectly!");
             }
 
         } catch (error) {
             console.error("Error saving settings:", error);
+            setSettingsError("Settings or recalculated player stats could not be saved. Please try again.");
         }
     };
 
@@ -202,7 +226,10 @@ export default function DataTable({ tableData = {}, desiredKeys = [], onDelete, 
         setStatWeights(prev => {
             const nextWeights = normalizeStatWeights({ ...prev, [key]: nextValue });
             setDoc(doc(db, "settings", "statWeights"), { weights: nextWeights })
-                .catch((error) => console.error("Error saving stat weight:", error));
+                .catch((error) => {
+                    console.error("Error saving stat weight:", error);
+                    setSettingsError("Stat weights could not be saved. Please try again.");
+                });
             return nextWeights;
         });
     };
@@ -232,7 +259,7 @@ export default function DataTable({ tableData = {}, desiredKeys = [], onDelete, 
     useEffect(() => {
         const updated = {};
         Object.entries(tableData).forEach(([name, data]) => {
-            updated[name] = { ...data, ...calculateAll(data, statWeights) };
+            updated[name] = { ...data, Multiplier: getPlayerMultiplier(data), ...calculateAll(data, statWeights) };
         });
         setLocalData(updated);
     }, [tableData, calculateAll, statWeights]);
@@ -256,7 +283,7 @@ export default function DataTable({ tableData = {}, desiredKeys = [], onDelete, 
                     </Typography>
                     <Grid container spacing={2} sx={{ mb: 4 }}>
                         {thresholds.map((thresh, idx) => (
-                            <Grid item xs={12} sm={4} md={3} key={idx}>
+                            <Grid size={{ xs: 12, sm: 4, md: 3 }} key={idx}>
                                 <Stack direction="row" spacing={1} alignItems="center">
                                     <TextField label={`Limit ${idx + 1}`} value={thresh.limit} onChange={(e) => handleThresholdChange(idx, "limit", e.target.value)} size="small" type="number" fullWidth />
                                     <Box sx={{ width: 40, height: 40, overflow: 'hidden', borderRadius: 1, border: '1px solid #ccc' }}>
@@ -278,7 +305,7 @@ export default function DataTable({ tableData = {}, desiredKeys = [], onDelete, 
                             const value = statWeights?.[key] ?? "";
 
                             return (
-                                <Grid item xs={6} sm={4} md={3} key={key}>
+                                <Grid size={{ xs: 6, sm: 4, md: 3 }} key={key}>
                                     <TextField
                                         label={key.replace(/([A-Z])/g, ' $1').replace(/^./, str => str.toUpperCase())}
                                         value={value}
@@ -403,6 +430,21 @@ export default function DataTable({ tableData = {}, desiredKeys = [], onDelete, 
                                         <TableCell align="center"><CleanInput value={rowData["Lethal Hit Rate"] || ""} onChange={(e) => handleEdit(name, "Lethal Hit Rate", e.target.value)} /></TableCell>
 
                                         <TableCell align="center">
+                                            <TextField
+                                                type="number"
+                                                variant="standard"
+                                                size="small"
+                                                value={multiplierDrafts[name] ?? String(getPlayerMultiplier(rowData))}
+                                                onChange={(e) => setMultiplierDrafts(prev => ({ ...prev, [name]: e.target.value }))}
+                                                onBlur={(e) => handleMultiplierCommit(name, e.target.value)}
+                                                onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
+                                                inputProps={{ min: 0, step: "any", "aria-label": `Multiplier for ${name}` }}
+                                                InputProps={{ disableUnderline: true }}
+                                                sx={{ width: 72, input: { textAlign: "center", fontSize: "0.875rem", padding: "4px" } }}
+                                            />
+                                        </TableCell>
+
+                                        <TableCell align="center">
                                             <Select native variant="standard" disableUnderline value={String(rowData["Archer Atlantis"] || "0")} onChange={(e) => handleEdit(name, "Archer Atlantis", e.target.value)} sx={{ fontSize: '0.875rem', width: '60px' }}>
                                                 {archerOptions.map(([label, value]) => <option key={label} value={String(value)}>{label}</option>)}
                                             </Select>
@@ -456,7 +498,7 @@ export default function DataTable({ tableData = {}, desiredKeys = [], onDelete, 
                                     delete updated[oldName];
                                     return updated;
                                 });
-                                onUpdate(newName, { ...localData[oldName], tempName: undefined });
+                                onUpdate(newName, { ...localData[oldName], tempName: undefined }, oldName);
                                 setRenamePrompt(null);
                             } catch (err) { console.error(err); setRenamePrompt(null); }
                         }}>Confirm</Button>
@@ -466,6 +508,12 @@ export default function DataTable({ tableData = {}, desiredKeys = [], onDelete, 
 
             <Snackbar open={copySnackbarOpen} autoHideDuration={2000} onClose={() => setCopySnackbarOpen(false)} anchorOrigin={{ vertical: "bottom", horizontal: "center" }}>
                 <MuiAlert severity="success" variant="filled" onClose={() => setCopySnackbarOpen(false)}>Table copied!</MuiAlert>
+            </Snackbar>
+            <Snackbar open={Boolean(multiplierError)} autoHideDuration={4000} onClose={() => setMultiplierError("")} anchorOrigin={{ vertical: "bottom", horizontal: "center" }}>
+                <MuiAlert severity="error" variant="filled" onClose={() => setMultiplierError("")}>{multiplierError}</MuiAlert>
+            </Snackbar>
+            <Snackbar open={Boolean(settingsError)} autoHideDuration={6000} onClose={() => setSettingsError("")} anchorOrigin={{ vertical: "bottom", horizontal: "center" }}>
+                <MuiAlert severity="error" variant="filled" onClose={() => setSettingsError("")}>{settingsError}</MuiAlert>
             </Snackbar>
         </Suspense>
     );

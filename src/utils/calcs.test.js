@@ -1,5 +1,5 @@
 import { buildCopyableTable, calculateRoleOutputs, calcs, getNumber, removePercentage } from "./calcs";
-import { calculateStatOutputs } from "./statCalculations";
+import { calculateStatOutputs, getPlayerMultiplier } from "./statCalculations";
 
 describe("calcs", () => {
   const baseAttributes = {
@@ -130,6 +130,44 @@ describe("calcs", () => {
     expect(parseFloat(output["Final Siege Damage"])).toBeGreaterThan(0);
     expect(parseFloat(output["Average Damage"])).toBeGreaterThan(0);
   });
+
+  it("applies each player's multiplier to final troop damage and average damage", () => {
+    const player = {
+      ...baseAttributes,
+      "Archer Atlantis": "10%",
+      "Cavalry Atlantis": "10%",
+      "Siege Atlantis": "10%",
+    };
+    const base = calculateStatOutputs(player, fullWeights);
+    const scaled = calculateStatOutputs({ ...player, Multiplier: 2.5 }, fullWeights);
+
+    for (const key of ["Final Archer Damage", "Final Cavalry Damage", "Final Siege Damage"]) {
+      expect(scaled[key]).toBe((Number(base[key]) * 2.5).toFixed(5));
+    }
+    const scaledAverage = (Number(scaled["Final Archer Damage"]) + Number(scaled["Final Cavalry Damage"])) / 2;
+    expect(Math.abs(Number(scaled["Average Damage"]) - scaledAverage)).toBeLessThanOrEqual(0.00501);
+  });
+
+  it("defaults missing or invalid multipliers to 1 and accepts zero", () => {
+    const player = {
+      ...baseAttributes,
+      "Archer Atlantis": "10%",
+      "Cavalry Atlantis": "10%",
+      "Siege Atlantis": "10%",
+    };
+    expect(getPlayerMultiplier(player)).toBe(1);
+    expect(getPlayerMultiplier({ Multiplier: "invalid" })).toBe(1);
+    expect(getPlayerMultiplier({ Multiplier: -1 })).toBe(1);
+    expect(calculateStatOutputs({ ...player, Multiplier: 1 }, fullWeights))
+      .toEqual(calculateStatOutputs(player, fullWeights));
+    expect(calculateStatOutputs({ ...player, Multiplier: 0 }, fullWeights))
+      .toEqual({
+        "Final Archer Damage": "0.00000",
+        "Final Cavalry Damage": "0.00000",
+        "Final Siege Damage": "0.00000",
+        "Average Damage": "0.00",
+      });
+  });
 });
 
 describe("export table helpers", () => {
@@ -155,8 +193,8 @@ describe("export table helpers", () => {
     );
 
     expect(tsv).toBe([
-      "Name\tTroop Attack\tArcher Atlantis\tCavalry Atlantis\tFinal Archer Damage\tFinal Siege Damage\tFinal Cavalry Damage",
-      "Player One\t100\t1\t2\t3\t4\t5",
+      "Name\tTroop Attack\tMultiplier\tArcher Atlantis\tCavalry Atlantis\tFinal Archer Damage\tFinal Siege Damage\tFinal Cavalry Damage",
+      "Player One\t100\t1\t1\t2\t3\t4\t5",
     ].join("\n"));
   });
 });

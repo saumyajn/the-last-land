@@ -56,6 +56,13 @@ const hasZeroValue = (player = {}, keys = []) =>
 const shouldZeroRole = (player, role) =>
   hasZeroValue(player, COMMON_DAMAGE_KEYS) || hasZeroValue(player, roleDamageKeys[role]);
 
+export const getPlayerMultiplier = (player) => {
+  const value = player?.Multiplier;
+  if (value === undefined || value === null || value === "") return 1;
+  const multiplier = Number(value);
+  return Number.isFinite(multiplier) && multiplier >= 0 ? multiplier : 1;
+};
+
 export const calculateStatOutputs = (player, currentWeights = {}) => {
   const weights = currentWeights || {};
 
@@ -71,9 +78,10 @@ export const calculateStatOutputs = (player, currentWeights = {}) => {
   const cavalry = shouldZeroRole(player, "cavalry") ? 0 : getNumber(calcs(player, "cavalry", cavalryAtlantis, weights));
   const siege = shouldZeroRole(player, "siege") ? 0 : getNumber(calcs(player, "siege", siegeAtlantis, weights));
 
-  const finalArcher = archer;
-  const finalCavalry = cavalry;
-  const finalSiege = siege;
+  const multiplier = getPlayerMultiplier(player);
+  const finalArcher = archer * multiplier;
+  const finalCavalry = cavalry * multiplier;
+  const finalSiege = siege * multiplier;
   const avgDamage = (finalArcher + finalCavalry)/2;
 
   return {

@@ -13,16 +13,26 @@ import {
   Typography,
   Tooltip,
   IconButton,
-  Button
+  Button,
+  useMediaQuery,
+  Alert,
 } from "@mui/material";
+import { useTheme } from "@mui/material/styles";
 import { db } from "../../utils/firebase";
 import { doc, setDoc, getDoc } from "firebase/firestore";
 import ContentCopyIcon from "@mui/icons-material/ContentCopy";
 import { usePermissionSnackbar } from "../Permissions";
 import { normalizeThresholds } from "../../utils/colorUtils";
 
-const troopValueFields = ["at10", "at9", "at8", "at7", "ct10", "ct9", "ct8", "ct7"];
+const troopValueFields = ["at10", "at9", "at8", "at7", "ct10", "ct9", "ct8", "ct7", "st10", "st9", "st8", "st7"];
+const troopGroups = [
+  { label: "Archers", fields: ["at10", "at9", "at8", "at7"] },
+  { label: "Cavalry", fields: ["ct10", "ct9", "ct8", "ct7"] },
+  { label: "Siege", fields: ["st10", "st9", "st8", "st7"] },
+];
+const killRoles = ["archer", "cavalry", "siege"];
 const MathRound = (num) => Math.round(num * 2) / 2;
+const toRatio = (value) => (parseFloat(value) || 0) / 100;
 
 const getSavedOrCalculatedValue = (data, key, calculatedValue) => {
   if (data[key] === undefined || data[key] === null || data[key] === "") {
@@ -49,6 +59,10 @@ const getZeroTroopValues = () => ({
   ct9: 0,
   ct8: 0,
   ct7: 0,
+  st10: 0,
+  st9: 0,
+  st8: 0,
+  st7: 0,
   marchSize: 0,
   total: 0,
 });
@@ -68,6 +82,10 @@ const buildFormationPayload = (rows) => {
       ct9: row.ct9,
       ct8: row.ct8,
       ct7: row.ct7,
+      st10: row.st10,
+      st9: row.st9,
+      st8: row.st8,
+      st7: row.st7,
       marchSize: row.marchSize,
       total: row.total
     };
@@ -86,6 +104,11 @@ const buildKillPayload = (killData) => ({
     multiplier: killData.cavalryMultiplier,
     guardsKilled: killData.cavalryGuardKills,
   },
+  siege: {
+    troops: killData.siegeTroops,
+    multiplier: killData.siegeMultiplier,
+    guardsKilled: killData.siegeGuardKills,
+  },
   totalGuards: killData.totalGuards,
   totalGuardKills: killData.totalGuardKills,
 });
@@ -103,32 +126,47 @@ const calculateKillTable = (settingData = {}, savedKillData = {}) => {
     (parseFloat(settingData.ct9) || 0) +
     (parseFloat(settingData.ct8) || 0) +
     (parseFloat(settingData.ct7) || 0);
+  const siegePercent =
+    (parseFloat(settingData.st10) || 0) +
+    (parseFloat(settingData.st9) || 0) +
+    (parseFloat(settingData.st8) || 0) +
+    (parseFloat(settingData.st7) || 0);
 
   const archerTroops = (archerPercent / 100) * damageTroops;
   const cavalryTroops = (cavalryPercent / 100) * damageTroops;
+  const siegeTroops = (siegePercent / 100) * damageTroops;
   const archerMultiplier = savedKillData.archer?.multiplier ?? savedKillData.archerMultiplier ?? "";
   const cavalryMultiplier = savedKillData.cavalry?.multiplier ?? savedKillData.cavalryMultiplier ?? "";
+  const siegeMultiplier = savedKillData.siege?.multiplier ?? savedKillData.siegeMultiplier ?? "";
   const archerGuardKills = archerTroops * (parseFloat(archerMultiplier) || 0);
   const cavalryGuardKills = cavalryTroops * (parseFloat(cavalryMultiplier) || 0);
+  const siegeGuardKills = siegeTroops * (parseFloat(siegeMultiplier) || 0);
 
   return {
     archerTroops,
     cavalryTroops,
+    siegeTroops,
     archerMultiplier,
     cavalryMultiplier,
+    siegeMultiplier,
     archerGuardKills,
     cavalryGuardKills,
+    siegeGuardKills,
     totalGuards,
-    totalGuardKills: archerGuardKills + cavalryGuardKills,
+    totalGuardKills: archerGuardKills + cavalryGuardKills + siegeGuardKills,
   };
 };
 
 export default function FormationTable({ label, groupedData = null, isAdmin, type, recalculateToken = 0 }) {
+  const theme = useTheme();
+  const isCompact = useMediaQuery(theme.breakpoints.down("lg"));
+  const isNarrowGuard = useMediaQuery(theme.breakpoints.down("md"));
   const [totalTroopValue, setTotalTroopValue] = useState(0);
-  const [ratios, setRatios] = useState({ at10: 0, at9: 0, at8: 0, at7: 0, ct10: 0, ct9: 0, ct8: 0, ct7: 0 });
+  const [ratios, setRatios] = useState({ at10: 0, at9: 0, at8: 0, at7: 0, ct10: 0, ct9: 0, ct8: 0, ct7: 0, st10: 0, st9: 0, st8: 0, st7: 0 });
   const [rows, setRows] = useState([]);
   const [killData, setKillData] = useState(() => calculateKillTable());
   const [isEdited, setIsEdited] = useState(false);
+  const [saveError, setSaveError] = useState("");
   const previousGroupedData = useRef(null);
   const previousRecalculateToken = useRef(recalculateToken);
   const { showNoPermission } = usePermissionSnackbar();
@@ -164,14 +202,18 @@ export default function FormationTable({ label, groupedData = null, isAdmin, typ
 
       setTotalTroopValue(totalTroops);
       setRatios({
-        at10: settingData.at10 / 100,
-        at9: settingData.at9 / 100,
-        at8: settingData.at8 / 100,
-        at7: settingData.at7 / 100,
-        ct10: settingData.ct10 / 100,
-        ct9: settingData.ct9 / 100,
-        ct8: settingData.ct8 / 100,
-        ct7: settingData.ct7 / 100
+        at10: toRatio(settingData.at10),
+        at9: toRatio(settingData.at9),
+        at8: toRatio(settingData.at8),
+        at7: toRatio(settingData.at7),
+        ct10: toRatio(settingData.ct10),
+        ct9: toRatio(settingData.ct9),
+        ct8: toRatio(settingData.ct8),
+        ct7: toRatio(settingData.ct7),
+        st10: toRatio(settingData.st10),
+        st9: toRatio(settingData.st9),
+        st8: toRatio(settingData.st8),
+        st7: toRatio(settingData.st7),
       });
 
       const totalDamage = Object.values(formationData).reduce(
@@ -195,6 +237,10 @@ export default function FormationTable({ label, groupedData = null, isAdmin, typ
         const calculatedCt9 = MathRound((troops * (settingData.ct9 || 0) / 100) / 1000);
         const calculatedCt8 = MathRound((troops * (settingData.ct8 || 0) / 100) / 1000);
         const calculatedCt7 = MathRound((troops * (settingData.ct7 || 0) / 100) / 1000);
+        const calculatedSt10 = MathRound((troops * (settingData.st10 || 0) / 100) / 1000);
+        const calculatedSt9 = MathRound((troops * (settingData.st9 || 0) / 100) / 1000);
+        const calculatedSt8 = MathRound((troops * (settingData.st8 || 0) / 100) / 1000);
+        const calculatedSt7 = MathRound((troops * (settingData.st7 || 0) / 100) / 1000);
 
         const at10 = shouldForceRecalculate ? calculatedAt10 : getSavedOrCalculatedValue(data, "at10", calculatedAt10);
         const at9 = shouldForceRecalculate ? calculatedAt9 : getSavedOrCalculatedValue(data, "at9", calculatedAt9);
@@ -204,9 +250,12 @@ export default function FormationTable({ label, groupedData = null, isAdmin, typ
         const ct9 = shouldForceRecalculate ? calculatedCt9 : getSavedOrCalculatedValue(data, "ct9", calculatedCt9);
         const ct8 = shouldForceRecalculate ? calculatedCt8 : getSavedOrCalculatedValue(data, "ct8", calculatedCt8);
         const ct7 = shouldForceRecalculate ? calculatedCt7 : getSavedOrCalculatedValue(data, "ct7", calculatedCt7);
+        const st10 = shouldForceRecalculate ? calculatedSt10 : getSavedOrCalculatedValue(data, "st10", calculatedSt10);
+        const st9 = shouldForceRecalculate ? calculatedSt9 : getSavedOrCalculatedValue(data, "st9", calculatedSt9);
+        const st8 = shouldForceRecalculate ? calculatedSt8 : getSavedOrCalculatedValue(data, "st8", calculatedSt8);
+        const st7 = shouldForceRecalculate ? calculatedSt7 : getSavedOrCalculatedValue(data, "st7", calculatedSt7);
 
-
-        const marchSize = getMarchSize({ at10, at9, at8, at7, ct10, ct9, ct8, ct7 });
+        const marchSize = getMarchSize({ at10, at9, at8, at7, ct10, ct9, ct8, ct7, st10, st9, st8, st7 });
 
         return {
           group,
@@ -215,6 +264,7 @@ export default function FormationTable({ label, groupedData = null, isAdmin, typ
           troops: isNaN(troops) ? 0 : troops,
           at10, at9, at8, at7,
           ct10, ct9, ct8, ct7,
+          st10, st9, st8, st7,
           marchSize,
           total: getTotal(marchSize, count)
         };
@@ -264,9 +314,11 @@ export default function FormationTable({ label, groupedData = null, isAdmin, typ
       if ((shouldForceRecalculate || !killsSnap.exists()) && isAdmin) {
         await setDoc(doc(db, "formation", killsDocName), buildKillPayload(nextKillData));
       }
+      setSaveError("");
       previousRecalculateToken.current = recalculateToken;
     } catch (err) {
       console.error("Error fetching formation:", err);
+      setSaveError("Formation data could not be loaded or saved. Please reload and try again.");
     }
   }, [groupedData, isAdmin, killsDocName, label, recalculateToken, settingDocName]);
 
@@ -303,6 +355,10 @@ export default function FormationTable({ label, groupedData = null, isAdmin, typ
       row.ct9 = MathRound(troops * ratios.ct9 / 1000);
       row.ct8 = MathRound(troops * ratios.ct8 / 1000);
       row.ct7 = MathRound(troops * ratios.ct7 / 1000);
+      row.st10 = MathRound(troops * ratios.st10 / 1000);
+      row.st9 = MathRound(troops * ratios.st9 / 1000);
+      row.st8 = MathRound(troops * ratios.st8 / 1000);
+      row.st7 = MathRound(troops * ratios.st7 / 1000);
       row.marchSize = getMarchSize(row);
       row.total = getTotal(row.marchSize, row.count);
     });
@@ -357,6 +413,10 @@ export default function FormationTable({ label, groupedData = null, isAdmin, typ
         ct9: ratios.ct9 * 100,
         ct8: ratios.ct8 * 100,
         ct7: ratios.ct7 * 100,
+        st10: ratios.st10 * 100,
+        st9: ratios.st9 * 100,
+        st8: ratios.st8 * 100,
+        st7: ratios.st7 * 100,
       },
       {
         archer: {
@@ -365,14 +425,19 @@ export default function FormationTable({ label, groupedData = null, isAdmin, typ
         cavalry: {
           multiplier: field === "cavalryMultiplier" ? value : killData.cavalryMultiplier,
         },
+        siege: {
+          multiplier: field === "siegeMultiplier" ? value : killData.siegeMultiplier,
+        },
       }
     );
 
     setKillData(nextKillData);
     try {
       await setDoc(doc(db, "formation", killsDocName), buildKillPayload(nextKillData));
+      setSaveError("");
     } catch (error) {
       console.error("Error saving kill table:", error);
+      setSaveError("Guard-kill values could not be saved. Change the multiplier to retry.");
     }
   };
 
@@ -385,15 +450,17 @@ export default function FormationTable({ label, groupedData = null, isAdmin, typ
           console.log("Formation data uploaded successfully.");
         }
         setIsEdited(false);
+        setSaveError("");
       } catch (error) {
         console.error("Error uploading formation data:", error);
+        setSaveError("Formation rows could not be saved. Change a value to retry.");
       }
     };
     uploadToFirestore();
   }, [rows, label, isAdmin, isEdited, type]);
 
   const handleCopy = (row) => {
-    const text = `${row.group}- Archers-${row.at10}k-${row.at9}k-${row.at8}k-${row.at7}k.. Cavalry-${row.ct10}k-${row.ct9}k-${row.ct8}k-${row.ct7}k`;
+    const text = `${row.group}- Archers-${row.at10}k-${row.at9}k-${row.at8}k-${row.at7}k.. Cavalry-${row.ct10}k-${row.ct9}k-${row.ct8}k-${row.ct7}k.. Siege-${row.st10}k-${row.st9}k-${row.st8}k-${row.st7}k`;
     navigator.clipboard.writeText(text);
   };
   const totalDamage = rows.reduce((sum, row) => sum + row.damage * row.count, 0).toFixed(2);
@@ -404,22 +471,64 @@ export default function FormationTable({ label, groupedData = null, isAdmin, typ
       value={row[field]}
       onChange={(e) => handleTroopValueChange(idx, field, e.target.value)}
       size="small"
-      inputProps={{ min: 0, step: 0.5 }}
+      inputProps={{ min: 0, step: 0.5, "aria-label": `${field.toUpperCase()} for ${row.group}` }}
       sx={{
-        width: { xs: 54, sm: 58 },
+        width: "100%",
+        minWidth: 0,
         '& .MuiInputBase-input': {
-          px: 0.5,
+          px: 0.25,
           py: 0.75,
           textAlign: 'center',
-          fontSize: '0.78rem',
+          fontSize: '0.74rem',
           fontVariantNumeric: 'tabular-nums',
+          '&::-webkit-inner-spin-button, &::-webkit-outer-spin-button': { WebkitAppearance: 'none', margin: 0 },
+          MozAppearance: 'textfield',
         },
       }}
     />
   );
+  const renderCountInput = (row, idx) => (
+    <TextField
+      type="number"
+      value={row.count}
+      onChange={(e) => handleChange(idx, e.target.value)}
+      size="small"
+      inputProps={{ min: 0, step: 1, "aria-label": `Count for ${row.group}` }}
+      sx={{
+        width: "100%",
+        '& .MuiInputBase-input': {
+          px: 0.25,
+          py: 0.75,
+          textAlign: 'center',
+          fontSize: '0.78rem',
+          fontVariantNumeric: 'tabular-nums',
+          '&::-webkit-inner-spin-button, &::-webkit-outer-spin-button': { WebkitAppearance: 'none', margin: 0 },
+          MozAppearance: 'textfield',
+        },
+      }}
+    />
+  );
+  const renderKillMultiplier = (role) => (
+    <TextField
+      type="number"
+      value={killData[`${role}Multiplier`]}
+      onChange={handleKillMultiplierChange(`${role}Multiplier`)}
+      size="small"
+      inputProps={{ min: 0, step: 0.1, "aria-label": `${role[0].toUpperCase()}${role.slice(1)} guard-kill multiplier` }}
+      sx={{ width: "100%", maxWidth: 92 }}
+    />
+  );
+  const renderCopyButton = (row) => (
+    <Tooltip title="Copy values">
+      <IconButton size="small" onClick={() => handleCopy(row)} aria-label={`Copy ${row.group} values`}>
+        <ContentCopyIcon fontSize="small" />
+      </IconButton>
+    </Tooltip>
+  );
 
   return (
     <Box sx={{ mt: 2 }}>
+      {saveError && <Alert severity="error" sx={{ mb: 2 }}>{saveError}</Alert>}
       <Paper
         elevation={0}
         sx={{
@@ -439,15 +548,28 @@ export default function FormationTable({ label, groupedData = null, isAdmin, typ
           </Button>
         </Box>
 
-        <TableContainer sx={{ maxHeight: { xs: "70dvh", md: "72dvh" }, borderRadius: 2, border: "1px solid rgba(15,23,42,0.08)" }}>
+        {!isCompact && <TableContainer sx={{ maxHeight: "72dvh", borderRadius: 2, border: "1px solid rgba(15,23,42,0.08)", overflowX: "hidden" }}>
           <Table size="small" sx={{
-            minWidth: 980,
+            width: "100%",
+            tableLayout: "fixed",
             borderCollapse: "separate",
             borderSpacing: 0,
             '& td, & th': {
-              border: '1px solid #ddd',  // ⬅️ column + row borders
+              border: '1px solid #ddd',
+              p: 0.25,
+              overflowWrap: 'anywhere',
             },
           }}>
+            <colgroup>
+              <col style={{ width: "9%" }} />
+              <col style={{ width: "7%" }} />
+              <col style={{ width: "5%" }} />
+              <col style={{ width: "8%" }} />
+              {troopValueFields.map(field => <col key={field} style={{ width: "4.4%" }} />)}
+              <col style={{ width: "7%" }} />
+              <col style={{ width: "7%" }} />
+              <col style={{ width: "4.2%" }} />
+            </colgroup>
             <TableHead>
               <TableRow>
                 <TableCell rowSpan={2}><b>Group</b></TableCell>
@@ -457,12 +579,18 @@ export default function FormationTable({ label, groupedData = null, isAdmin, typ
 
                 <TableCell colSpan={4} align="center"><b>Archers</b></TableCell>
                 <TableCell colSpan={4} align="center"><b>Cavalry</b></TableCell>
+                <TableCell colSpan={4} align="center"><b>Siege</b></TableCell>
 
                 <TableCell rowSpan={2}><b>March Size</b></TableCell>
                 <TableCell rowSpan={2}><b>Total</b></TableCell>
                 <TableCell rowSpan={2}></TableCell>
               </TableRow>
               <TableRow>
+                <TableCell><b>T10</b></TableCell>
+                <TableCell><b>T9</b></TableCell>
+                <TableCell><b>T8</b></TableCell>
+                <TableCell><b>T7</b></TableCell>
+
                 <TableCell><b>T10</b></TableCell>
                 <TableCell><b>T9</b></TableCell>
                 <TableCell><b>T8</b></TableCell>
@@ -480,23 +608,7 @@ export default function FormationTable({ label, groupedData = null, isAdmin, typ
                 <TableRow key={idx} hover>
                   <TableCell>{row.group}</TableCell>
                   <TableCell>{row.damage}</TableCell>
-                  <TableCell>
-                    <TextField
-                      type="number"
-                      value={row.count}
-                      onChange={(e) => handleChange(idx, e.target.value)}
-                      size="small"
-                      sx={{
-                        width: 60,
-                        '& .MuiInputBase-input': {
-                          px: 0.5,
-                          py: 0.75,
-                          textAlign: 'center',
-                          fontVariantNumeric: 'tabular-nums',
-                        },
-                      }}
-                    />
-                  </TableCell>
+                  <TableCell>{renderCountInput(row, idx)}</TableCell>
                   <TableCell>{row.troops}</TableCell>
                   <TableCell>{renderTroopInput(row, idx, "at10")}</TableCell>
                   <TableCell>{renderTroopInput(row, idx, "at9")}</TableCell>
@@ -506,22 +618,20 @@ export default function FormationTable({ label, groupedData = null, isAdmin, typ
                   <TableCell>{renderTroopInput(row, idx, "ct9")}</TableCell>
                   <TableCell>{renderTroopInput(row, idx, "ct8")}</TableCell>
                   <TableCell>{renderTroopInput(row, idx, "ct7")}</TableCell>
+                  <TableCell>{renderTroopInput(row, idx, "st10")}</TableCell>
+                  <TableCell>{renderTroopInput(row, idx, "st9")}</TableCell>
+                  <TableCell>{renderTroopInput(row, idx, "st8")}</TableCell>
+                  <TableCell>{renderTroopInput(row, idx, "st7")}</TableCell>
 
                   <TableCell>{row.marchSize}</TableCell>
                   <TableCell>{row.total}</TableCell>
-                  <TableCell>
-                    <Tooltip title="Copy values">
-                      <IconButton size="small" onClick={() => handleCopy(row)}>
-                        <ContentCopyIcon fontSize="small" />
-                      </IconButton>
-                    </Tooltip>
-                  </TableCell>
+                  <TableCell>{renderCopyButton(row)}</TableCell>
                 </TableRow>
               ))}
             </TableBody>
             <TableFooter>
               <TableRow>
-                <TableCell colSpan={13} align="right" sx={{ fontWeight: 900, backgroundColor: "#f8fafc", color: "text.primary" }}>
+                <TableCell colSpan={17} align="right" sx={{ fontWeight: 900, backgroundColor: "#f8fafc", color: "text.primary" }}>
                   Total Column Sum
                 </TableCell>
                 <TableCell sx={{ fontWeight: 900, backgroundColor: "#f8fafc", color: "text.primary", fontVariantNumeric: "tabular-nums" }}>
@@ -531,7 +641,42 @@ export default function FormationTable({ label, groupedData = null, isAdmin, typ
               </TableRow>
             </TableFooter>
           </Table>
-        </TableContainer>
+        </TableContainer>}
+
+        {isCompact && <Box sx={{ borderTop: "1px solid rgba(15,23,42,0.12)" }}>
+          {rows.map((row, idx) => (
+            <Box key={row.group} sx={{ py: 1.5, borderBottom: "1px solid rgba(15,23,42,0.12)" }}>
+              <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "center", mb: 1 }}>
+                <Typography variant="subtitle2" sx={{ fontWeight: 800 }}>{row.group}</Typography>
+                {renderCopyButton(row)}
+              </Box>
+              <Box sx={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 1, mb: 1.5 }}>
+                <Box><Typography variant="caption" color="text.secondary">Avg Damage</Typography><Typography variant="body2">{row.damage}</Typography></Box>
+                <Box><Typography variant="caption" color="text.secondary">Count</Typography>{renderCountInput(row, idx)}</Box>
+                <Box><Typography variant="caption" color="text.secondary">Troops</Typography><Typography variant="body2">{row.troops}</Typography></Box>
+                <Box><Typography variant="caption" color="text.secondary">March Size</Typography><Typography variant="body2">{row.marchSize}</Typography></Box>
+                <Box><Typography variant="caption" color="text.secondary">Total</Typography><Typography variant="body2">{row.total}</Typography></Box>
+              </Box>
+              {troopGroups.map(({ label: groupLabel, fields }) => (
+                <Box key={groupLabel} sx={{ mb: 1 }}>
+                  <Typography variant="caption" sx={{ fontWeight: 800 }}>{groupLabel}</Typography>
+                  <Box sx={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: 0.5 }}>
+                    {fields.map(field => (
+                      <Box key={field} sx={{ minWidth: 0 }}>
+                        <Typography variant="caption" color="text.secondary">{field.slice(1).toUpperCase()}</Typography>
+                        {renderTroopInput(row, idx, field)}
+                      </Box>
+                    ))}
+                  </Box>
+                </Box>
+              ))}
+            </Box>
+          ))}
+          <Box sx={{ display: "flex", justifyContent: "space-between", py: 1.5, fontWeight: 900 }}>
+            <Typography variant="body2" sx={{ fontWeight: 900 }}>Total Column Sum</Typography>
+            <Typography variant="body2" sx={{ fontWeight: 900 }}>{totalColumnSum}</Typography>
+          </Box>
+        </Box>}
       </Paper>
 
       <Paper
@@ -553,13 +698,19 @@ export default function FormationTable({ label, groupedData = null, isAdmin, typ
           </Typography>
         </Box>
 
-        <TableContainer sx={{ borderRadius: 2, border: "1px solid rgba(15,23,42,0.08)" }}>
-          <Table size="small" sx={{ minWidth: 620 }}>
+        {!isNarrowGuard && <TableContainer sx={{ borderRadius: 2, border: "1px solid rgba(15,23,42,0.08)" }}>
+          <Table size="small" sx={{ width: "100%", tableLayout: "fixed" }}>
+            <colgroup>
+              <col style={{ width: "28%" }} />
+              {killRoles.map(role => <col key={role} style={{ width: "16%" }} />)}
+              <col style={{ width: "24%" }} />
+            </colgroup>
             <TableHead>
               <TableRow>
                 <TableCell><b>Metric</b></TableCell>
                 <TableCell align="center"><b>Archer</b></TableCell>
                 <TableCell align="center"><b>Cavalry</b></TableCell>
+                <TableCell align="center"><b>Siege</b></TableCell>
                 <TableCell align="center"><b>Total Guard Kills</b></TableCell>
               </TableRow>
             </TableHead>
@@ -568,43 +719,43 @@ export default function FormationTable({ label, groupedData = null, isAdmin, typ
                 <TableCell>Troops</TableCell>
                 <TableCell align="center">{formatNumber(killData.archerTroops)}</TableCell>
                 <TableCell align="center">{formatNumber(killData.cavalryTroops)}</TableCell>
+                <TableCell align="center">{formatNumber(killData.siegeTroops)}</TableCell>
                 <TableCell align="center">-</TableCell>
               </TableRow>
               <TableRow>
                 <TableCell>Multiplier</TableCell>
-                <TableCell align="center">
-                  <TextField
-                    type="number"
-                    value={killData.archerMultiplier}
-                    onChange={handleKillMultiplierChange("archerMultiplier")}
-                    size="small"
-                    inputProps={{ min: 0, step: 0.1 }}
-                    sx={{ width: 92 }}
-                  />
-                </TableCell>
-                <TableCell align="center">
-                  <TextField
-                    type="number"
-                    value={killData.cavalryMultiplier}
-                    onChange={handleKillMultiplierChange("cavalryMultiplier")}
-                    size="small"
-                    inputProps={{ min: 0, step: 0.1 }}
-                    sx={{ width: 92 }}
-                  />
-                </TableCell>
+                {killRoles.map(role => <TableCell key={role} align="center">{renderKillMultiplier(role)}</TableCell>)}
                 <TableCell align="center">-</TableCell>
               </TableRow>
               <TableRow>
                 <TableCell>Guards That Can Be Killed</TableCell>
                 <TableCell align="center">{formatNumber(killData.archerGuardKills)}</TableCell>
                 <TableCell align="center">{formatNumber(killData.cavalryGuardKills)}</TableCell>
+                <TableCell align="center">{formatNumber(killData.siegeGuardKills)}</TableCell>
                 <TableCell align="center" sx={{ fontWeight: 900, backgroundColor: "#f8fafc", fontVariantNumeric: "tabular-nums" }}>
                   {formatNumber(killData.totalGuardKills)}
                 </TableCell>
               </TableRow>
             </TableBody>
           </Table>
-        </TableContainer>
+        </TableContainer>}
+
+        {isNarrowGuard && <Box sx={{ borderTop: "1px solid rgba(15,23,42,0.12)" }}>
+          {killRoles.map(role => (
+            <Box key={role} sx={{ py: 1.25, borderBottom: "1px solid rgba(15,23,42,0.12)" }}>
+              <Typography variant="subtitle2" sx={{ fontWeight: 800, textTransform: "capitalize", mb: 0.5 }}>{role}</Typography>
+              <Box sx={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 1, alignItems: "start" }}>
+                <Box><Typography variant="caption" color="text.secondary">Troops</Typography><Typography variant="body2">{formatNumber(killData[`${role}Troops`])}</Typography></Box>
+                <Box><Typography variant="caption" color="text.secondary">Multiplier</Typography>{renderKillMultiplier(role)}</Box>
+                <Box><Typography variant="caption" color="text.secondary">Guard Kills</Typography><Typography variant="body2">{formatNumber(killData[`${role}GuardKills`])}</Typography></Box>
+              </Box>
+            </Box>
+          ))}
+          <Box sx={{ display: "flex", justifyContent: "space-between", gap: 1, pt: 1.5 }}>
+            <Typography variant="body2" sx={{ fontWeight: 900 }}>Total Guard Kills</Typography>
+            <Typography variant="body2" sx={{ fontWeight: 900 }}>{formatNumber(killData.totalGuardKills)}</Typography>
+          </Box>
+        </Box>}
       </Paper>
     </Box>
   );

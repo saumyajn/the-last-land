@@ -62,6 +62,15 @@ Files in `public/` are served without authentication. Keep screenshots, videos, 
 
 ## Firestore Safety
 
+The new values use existing documents and the current admin-only rules; no index or schema migration is required:
+
+- `stats/{player}` stores numeric `Multiplier` (default `1` for older records) and the recalculated final Archer, Cavalry, Siege, and Average Damage fields.
+- `settings/tower_formation` and `settings/throne_formation` store `st10`, `st9`, `st8`, and `st7` alongside the Archer and Cavalry percentages. Missing Siege percentages in older documents count as zero.
+- `formation/tower_formation` and `formation/throne_formation` store the same four Siege troop fields for each group, with March Size and Total including them.
+- `formation/tower_kills` and `formation/throne_kills` store `siege.troops`, `siege.multiplier`, and `siege.guardsKilled`; `totalGuardKills` includes Siege. Older kill documents display an empty Siege multiplier until an admin sets one.
+
+Saving a player row, formation settings, or a guard-kill multiplier writes the new fields to Firestore. Do not run a bulk backfill merely to add defaults to old documents; the app reads them safely without changing existing data.
+
 Before deploying changes that touch data logic:
 
 1. Export or back up Firestore data.

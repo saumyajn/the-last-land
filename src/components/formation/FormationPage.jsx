@@ -19,12 +19,13 @@ export default function FormationPage() {
 
   const [groupedData, setGroupedData] = useState({});
   const [groupedCavalryData, setGroupedCavalryData] = useState({});
+  const [groupedSiegeData, setGroupedSiegeData] = useState({});
   const [groupedAverageData, setGroupedAverageData] = useState({});
   const [thresholds, setThresholds] = useState([]);
   const [loading, setLoading] = useState(true);
 
-  const [form1, setForm1] = useState({ total: "", guards: "", damage_troops: "", at10: "", at9: "", at8: "", at7: "", ct10: "", ct9: "", ct8: "", ct7: "" });
-  const [form2, setForm2] = useState({ total: "", guards: "", damage_troops: "", at10: "", at9: "", at8: "", at7: "", ct10: "", ct9: "", ct8: "", ct7: "" });
+  const [form1, setForm1] = useState({ total: "", guards: "", damage_troops: "", at10: "", at9: "", at8: "", at7: "", ct10: "", ct9: "", ct8: "", ct7: "", st10: "", st9: "", st8: "", st7: "" });
+  const [form2, setForm2] = useState({ total: "", guards: "", damage_troops: "", at10: "", at9: "", at8: "", at7: "", ct10: "", ct9: "", ct8: "", ct7: "", st10: "", st9: "", st8: "", st7: "" });
   const [towerFormationRefresh, setTowerFormationRefresh] = useState(0);
   const [throneFormationRefresh, setThroneFormationRefresh] = useState(0);
 
@@ -46,11 +47,13 @@ export default function FormationPage() {
 
         const newGroupedData = {};
         const newGroupedCavalryData = {};
+        const newGroupedSiegeData = {};
         const newGroupedAverageData = {};
 
         tData.forEach(t => {
           newGroupedData[t.color] = [{ colorName: t.name, avgDamage: 0 }];
           newGroupedCavalryData[t.color] = [{ colorName: t.name, avgDamage: 0 }];
+          newGroupedSiegeData[t.color] = [{ colorName: t.name, avgDamage: 0 }];
           newGroupedAverageData[t.color] = [{ colorName: t.name, avgDamage: 0 }];
         });
 
@@ -59,6 +62,7 @@ export default function FormationPage() {
           const data = playerDoc.data();
           const archerVal = parseFloat(data["Final Archer Damage"]) || 0;
           const cavalryVal = parseFloat(data["Final Cavalry Damage"]) || 0;
+          const siegeVal = parseFloat(data["Final Siege Damage"]) || 0;
           const avgVal = parseFloat((data["Average Damage"])) || 0;
 
           const archerMatch = tData.slice().sort((a, b) => b.limit - a.limit).find(t => archerVal >= t.limit);
@@ -70,6 +74,11 @@ export default function FormationPage() {
           const cavalryColor = cavalryMatch?.color || "default";
           if (!newGroupedCavalryData[cavalryColor]) newGroupedCavalryData[cavalryColor] = [{ colorName: colorNames[cavalryColor] || cavalryColor }];
           newGroupedCavalryData[cavalryColor].push({ name: playerName, damage: cavalryVal });
+
+          const siegeMatch = tData.slice().sort((a, b) => b.limit - a.limit).find(t => siegeVal >= t.limit);
+          const siegeColor = siegeMatch?.color || "default";
+          if (!newGroupedSiegeData[siegeColor]) newGroupedSiegeData[siegeColor] = [{ colorName: colorNames[siegeColor] || siegeColor }];
+          newGroupedSiegeData[siegeColor].push({ name: playerName, damage: siegeVal });
 
           const avgMatch = tData.slice().sort((a, b) => b.limit - a.limit).find(t => avgVal >= t.limit);
           const avgColor = avgMatch?.color || "default";
@@ -90,10 +99,12 @@ export default function FormationPage() {
 
         computeAverages(newGroupedData);
         computeAverages(newGroupedCavalryData);
+        computeAverages(newGroupedSiegeData);
         computeAverages(newGroupedAverageData);
 
         setGroupedData(newGroupedData);
         setGroupedCavalryData(newGroupedCavalryData);
+        setGroupedSiegeData(newGroupedSiegeData);
         setGroupedAverageData(newGroupedAverageData);
       } catch (error) {
         console.error("Error fetching data:", error);
@@ -192,6 +203,7 @@ export default function FormationPage() {
     <Box sx={{ mt: 3 }}>
       {renderGroupAccordion("Final Archer Damage", groupedData)}
       {renderGroupAccordion("Final Cavalry Damage", groupedCavalryData)}
+      {renderGroupAccordion("Final Siege Damage", groupedSiegeData)}
       {renderGroupAccordion("Average Damage", groupedAverageData)}
 
       <Divider sx={{ mb: 3 }} />
@@ -204,7 +216,7 @@ export default function FormationPage() {
           Editable tower troop distribution with saved formation values.
         </Typography>
         <Grid container spacing={2}>
-          <Grid item xs={12}>
+          <Grid size={12}>
             <Paper elevation={0} sx={paperStyles}>
               <Typography variant="h6" sx={titleStyles}>Formation</Typography>
               <FormationForm label="Tower Formation" formState={form1} setFormState={setForm1} isAdmin={isAdmin} onSaved={() => setTowerFormationRefresh((value) => value + 1)} />
@@ -222,7 +234,7 @@ export default function FormationPage() {
           Editable throne troop distribution with the same saved calculation workflow.
         </Typography>
         <Grid container spacing={2}>
-          <Grid item xs={12}>
+          <Grid size={12}>
             <Paper elevation={0} sx={paperStyles}>
               <Typography variant="h6" sx={titleStyles}>Formation</Typography>
               <FormationForm label="Throne Formation" formState={form2} setFormState={setForm2} isAdmin={isAdmin} onSaved={() => setThroneFormationRefresh((value) => value + 1)} />

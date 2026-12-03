@@ -1,5 +1,5 @@
-import { useEffect } from "react";
-import { Paper, Grid, TextField, Button, Stack, Divider, Box, Typography } from "@mui/material";
+import { useEffect, useState } from "react";
+import { Paper, Grid, TextField, Button, Stack, Divider, Box, Typography, Alert } from "@mui/material";
 import { doc, setDoc, getDoc } from "firebase/firestore";
 import { db } from "../../utils/firebase";
 
@@ -7,6 +7,7 @@ import { usePermissionSnackbar } from "../Permissions";
 
 export default function FormationForm({ label, formState, setFormState, isAdmin, onSaved }) {
   const docName = (label.toLowerCase().includes("throne") ? "throne_formation" : "tower_formation")
+  const [saveError, setSaveError] = useState("");
 
 
   const { showNoPermission } = usePermissionSnackbar();
@@ -16,7 +17,7 @@ export default function FormationForm({ label, formState, setFormState, isAdmin,
         const docRef = doc(db, "settings", docName);
         const docSnap = await getDoc(docRef);
         if (docSnap.exists()) {
-          setFormState(docSnap.data());
+          setFormState(prev => ({ ...prev, ...docSnap.data() }));
         }
       } catch (error) {
         console.error("Error fetching formation data:", error);
@@ -31,6 +32,7 @@ export default function FormationForm({ label, formState, setFormState, isAdmin,
         showNoPermission();
         return;
       }
+      setSaveError("");
       const payload = {
         ...formState,
         damage_troops: calcDamage(formState.total, formState.guards),
@@ -43,6 +45,7 @@ export default function FormationForm({ label, formState, setFormState, isAdmin,
       }
     } catch (error) {
       console.error("Error saving formation:", error);
+      setSaveError("Formation settings could not be saved. Please try again.");
     }
   };
 
@@ -63,7 +66,8 @@ export default function FormationForm({ label, formState, setFormState, isAdmin,
   const getPercentValue = (key) => Number(formState[key]) || 0;
   const archerPercentTotal = getPercentValue("at10") + getPercentValue("at9") + getPercentValue("at8") + getPercentValue("at7");
   const cavalryPercentTotal = getPercentValue("ct10") + getPercentValue("ct9") + getPercentValue("ct8") + getPercentValue("ct7");
-  const formationPercentTotal = archerPercentTotal + cavalryPercentTotal;
+  const siegePercentTotal = getPercentValue("st10") + getPercentValue("st9") + getPercentValue("st8") + getPercentValue("st7");
+  const formationPercentTotal = archerPercentTotal + cavalryPercentTotal + siegePercentTotal;
   const isFormationTotalValid = Math.abs(formationPercentTotal - 100) < 0.001;
 
   return (
@@ -77,7 +81,7 @@ export default function FormationForm({ label, formState, setFormState, isAdmin,
     >
 
       <Grid container spacing={2}>
-        <Grid item xs={12} sm={4}>
+        <Grid size={{ xs: 12, sm: 4 }}>
           <TextField
             label="Total Troops"
             value={formState.total}
@@ -85,7 +89,7 @@ export default function FormationForm({ label, formState, setFormState, isAdmin,
             fullWidth
           />
         </Grid>
-        <Grid item xs={12} sm={4}>
+        <Grid size={{ xs: 12, sm: 4 }}>
           <TextField
             label="Guards"
             value={formState.guards}
@@ -93,7 +97,7 @@ export default function FormationForm({ label, formState, setFormState, isAdmin,
             fullWidth
           />
         </Grid>
-        <Grid item xs={12} sm={4}>
+        <Grid size={{ xs: 12, sm: 4 }}>
           <TextField
             label="Damage Troops"
             value={formState.damage_troops}
@@ -107,7 +111,7 @@ export default function FormationForm({ label, formState, setFormState, isAdmin,
       </Grid>
       <Divider sx={{ my: 2 }} />
       <Grid container spacing={2}>
-        <Grid item xs={6} sm={3}>
+        <Grid size={{ xs: 6, sm: 3 }}>
           <TextField
             label="T10 Archers"
             value={formState.at10}
@@ -115,7 +119,7 @@ export default function FormationForm({ label, formState, setFormState, isAdmin,
             fullWidth
           />
         </Grid>
-        <Grid item xs={6} sm={3}>
+        <Grid size={{ xs: 6, sm: 3 }}>
           <TextField
             label="T9 Archers"
             value={formState.at9}
@@ -123,7 +127,7 @@ export default function FormationForm({ label, formState, setFormState, isAdmin,
             fullWidth
           />
         </Grid>
-        <Grid item xs={6} sm={3}>
+        <Grid size={{ xs: 6, sm: 3 }}>
           <TextField
             label="T8 Archers"
             value={formState.at8}
@@ -131,7 +135,7 @@ export default function FormationForm({ label, formState, setFormState, isAdmin,
             fullWidth
           />
         </Grid>
-        <Grid item xs={6} sm={3}>
+        <Grid size={{ xs: 6, sm: 3 }}>
           <TextField
             label="T7 Archers"
             value={formState.at7}
@@ -143,7 +147,7 @@ export default function FormationForm({ label, formState, setFormState, isAdmin,
       </Grid>
       <Divider sx={{ my: 2 }} />
       <Grid container spacing={2}>
-        <Grid item xs={6} sm={3}>
+        <Grid size={{ xs: 6, sm: 3 }}>
           <TextField
             label="T10 Cavalry"
             value={formState.ct10}
@@ -151,7 +155,7 @@ export default function FormationForm({ label, formState, setFormState, isAdmin,
             fullWidth
           />
         </Grid>
-        <Grid item xs={6} sm={3}>
+        <Grid size={{ xs: 6, sm: 3 }}>
           <TextField
             label="T9 Cavalry"
             value={formState.ct9}
@@ -159,7 +163,7 @@ export default function FormationForm({ label, formState, setFormState, isAdmin,
             fullWidth
           />
         </Grid>
-        <Grid item xs={6} sm={3}>
+        <Grid size={{ xs: 6, sm: 3 }}>
           <TextField
             label="T8 Cavalry"
             value={formState.ct8}
@@ -167,13 +171,28 @@ export default function FormationForm({ label, formState, setFormState, isAdmin,
             fullWidth
           />
         </Grid>
-        <Grid item xs={6} sm={3}>
+        <Grid size={{ xs: 6, sm: 3 }}>
           <TextField
             label="T7 Cavalry"
             value={formState.ct7}
             onChange={(e) => setFormState({ ...formState, ct7: e.target.value })}
             fullWidth
           />
+        </Grid>
+      </Grid>
+      <Divider sx={{ my: 2 }} />
+      <Grid container spacing={2}>
+        <Grid size={{ xs: 6, sm: 3 }}>
+          <TextField label="T10 Siege" value={formState.st10 ?? ""} onChange={handleChange("st10")} fullWidth />
+        </Grid>
+        <Grid size={{ xs: 6, sm: 3 }}>
+          <TextField label="T9 Siege" value={formState.st9 ?? ""} onChange={handleChange("st9")} fullWidth />
+        </Grid>
+        <Grid size={{ xs: 6, sm: 3 }}>
+          <TextField label="T8 Siege" value={formState.st8 ?? ""} onChange={handleChange("st8")} fullWidth />
+        </Grid>
+        <Grid size={{ xs: 6, sm: 3 }}>
+          <TextField label="T7 Siege" value={formState.st7 ?? ""} onChange={handleChange("st7")} fullWidth />
         </Grid>
       </Grid>
       <Box
@@ -196,13 +215,14 @@ export default function FormationForm({ label, formState, setFormState, isAdmin,
             Total: {formationPercentTotal.toFixed(1)}%
           </Typography>
           <Typography variant="caption" sx={{ color: "text.secondary", fontWeight: 700 }}>
-            Archers {archerPercentTotal.toFixed(1)}% | Cavalry {cavalryPercentTotal.toFixed(1)}% 
+            Archers {archerPercentTotal.toFixed(1)}% | Cavalry {cavalryPercentTotal.toFixed(1)}% | Siege {siegePercentTotal.toFixed(1)}%
           </Typography>
         </Stack>
       </Box>
       <Stack direction="row" justifyContent="flex-end" mt={2}>
         <Button variant="contained" size="small" onClick={handleSave}>Save</Button>
       </Stack>
+      {saveError && <Alert severity="error" sx={{ mt: 1 }}>{saveError}</Alert>}
     </Paper>
   );
 }

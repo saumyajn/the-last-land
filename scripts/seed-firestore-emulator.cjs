@@ -1,4 +1,5 @@
 const net = require("node:net");
+const assert = require("node:assert/strict");
 
 const projectId = process.env.REACT_APP_FIREBASE_PROJECT_ID || "image-to-data-9a90b";
 const host = process.env.REACT_APP_FIREBASE_EMULATOR_HOST || "127.0.0.1";
@@ -45,6 +46,7 @@ const statDoc = {
   "Final Cavalry Damage": 237.6,
   "Final Siege Damage": 202.7,
   "Average Damage": "246.40",
+  Multiplier: 1,
 };
 
 const reportDoc = {
@@ -98,13 +100,17 @@ const formationSettings = {
   guards: "100000",
   damage_troops: "900000",
   at10: "20",
-  at9: "15",
-  at8: "10",
+  at9: "10",
+  at8: "5",
   at7: "5",
-  ct10: "20",
-  ct9: "15",
-  ct8: "10",
-  ct7: "5",
+  ct10: "15",
+  ct9: "10",
+  ct8: "5",
+  ct7: "0",
+  st10: "15",
+  st9: "10",
+  st8: "5",
+  st7: "0",
 };
 
 const formationDoc = {
@@ -113,13 +119,17 @@ const formationDoc = {
     count: 1,
     troops: 900000,
     at10: 180,
-    at9: 135,
-    at8: 90,
+    at9: 90,
+    at8: 45,
     at7: 45,
-    ct10: 180,
-    ct9: 135,
-    ct8: 90,
-    ct7: 45,
+    ct10: 135,
+    ct9: 90,
+    ct8: 45,
+    ct7: 0,
+    st10: 135,
+    st9: 90,
+    st8: 45,
+    st7: 0,
     marchSize: 900,
     total: "900.00",
   },
@@ -135,6 +145,10 @@ const formationDoc = {
     ct9: 0,
     ct8: 0,
     ct7: 0,
+    st10: 0,
+    st9: 0,
+    st8: 0,
+    st7: 0,
     marchSize: 0,
     total: "0.00",
   },
@@ -150,6 +164,10 @@ const formationDoc = {
     ct9: 0,
     ct8: 0,
     ct7: 0,
+    st10: 0,
+    st9: 0,
+    st8: 0,
+    st7: 0,
     marchSize: 0,
     total: "0.00",
   },
@@ -165,6 +183,10 @@ const formationDoc = {
     ct9: 0,
     ct8: 0,
     ct7: 0,
+    st10: 0,
+    st9: 0,
+    st8: 0,
+    st7: 0,
     marchSize: 0,
     total: "0.00",
   },
@@ -172,12 +194,17 @@ const formationDoc = {
 
 const formationKillSettings = {
   archer: {
-    troops: 450000,
+    troops: 360000,
     multiplier: "",
     guardsKilled: 0,
   },
   cavalry: {
-    troops: 450000,
+    troops: 270000,
+    multiplier: "",
+    guardsKilled: 0,
+  },
+  siege: {
+    troops: 270000,
     multiplier: "",
     guardsKilled: 0,
   },
@@ -274,6 +301,27 @@ async function writeDocument(collectionName, documentId, data) {
   }
 }
 
+async function readDocument(collectionName, documentId) {
+  const url = `${baseUrl}/${encodeURIComponent(collectionName)}/${encodeURIComponent(documentId)}`;
+  const response = await fetch(url, { headers: { Authorization: "Bearer owner" } });
+  if (!response.ok) throw new Error(`Failed to read ${collectionName}/${documentId}: ${response.status}`);
+  return response.json();
+}
+
+async function verifySeededFields() {
+  const stat = await readDocument("stats", player);
+  assert.equal(stat.fields.Multiplier.integerValue, "1");
+
+  for (const kind of ["tower", "throne"]) {
+    const settings = await readDocument("settings", `${kind}_formation`);
+    const formation = await readDocument("formation", `${kind}_formation`);
+    const kills = await readDocument("formation", `${kind}_kills`);
+    assert.equal(settings.fields.st10.stringValue, "15");
+    assert.equal(formation.fields.Elite.mapValue.fields.st10.integerValue, "135");
+    assert.equal(kills.fields.siege.mapValue.fields.troops.integerValue, "270000");
+  }
+}
+
 async function seed() {
   await waitForPort();
   await waitForPort(authPort);
@@ -299,7 +347,9 @@ async function seed() {
     await writeDocument(collectionName, documentId, data);
   }
 
-  console.log(`Seeded ${documents.length} Firestore emulator documents at ${host}:${port} for project ${projectId}`);
+  await verifySeededFields();
+
+  console.log(`Seeded and verified ${documents.length} Firestore emulator documents at ${host}:${port} for project ${projectId}`);
 }
 
 seed().catch((error) => {
